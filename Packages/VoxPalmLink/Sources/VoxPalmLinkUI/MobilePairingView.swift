@@ -59,7 +59,10 @@ import VoxPalmLinkNetwork
                                 } else { Button("连接") { model.connect(device.id) }.disabled(model.busy) }
                             } else { Text("上次配对未完成或仍需清理").font(.caption).foregroundStyle(.secondary) }
                             Button(device.state == .paired ? "移除配对" : "重试清理", role: .destructive) { model.revoke(device.id) }
-                        }.padding(.vertical, 6)
+                        }
+                        // List 的默认按钮响应整行，连接和移除必须分别命中。
+                        .buttonStyle(.borderless)
+                        .padding(.vertical, 6)
                     }
                 }
                 Section {
