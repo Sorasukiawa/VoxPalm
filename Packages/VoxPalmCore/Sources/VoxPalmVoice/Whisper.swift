@@ -172,7 +172,7 @@ final class WhisperEngine: @unchecked Sendable {
             guard level == GGML_LOG_LEVEL_ERROR, let text else { return }
             let message = String(cString: text).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !message.contains("Core ML") else { return }
-            whisperLog.error("whisper.cpp：\(message, privacy: .public)")
+            whisperLog.error("whisper.cpp：\(message, privacy: .private)")
         }, nil)
     }
 
@@ -205,7 +205,7 @@ final class WhisperEngine: @unchecked Sendable {
         guard let loaded = whisper_init_from_file_with_params(model.path, params) else {
             throw TranscriberError.whisperFailed("读不了模型文件「\(model.lastPathComponent)」：不是 whisper.cpp 的 ggml 模型，或者文件坏了")
         }
-        whisperLog.info("whisper.cpp 读入模型 \(model.lastPathComponent, privacy: .public)，用时 \(Date().timeIntervalSince(started), format: .fixed(precision: 2)) 秒")
+        whisperLog.info("whisper.cpp 读入模型，用时 \(Date().timeIntervalSince(started), format: .fixed(precision: 2)) 秒")
         context = loaded
         loadedPath = model.path
         if !exitHookInstalled {

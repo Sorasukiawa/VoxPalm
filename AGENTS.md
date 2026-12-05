@@ -5,7 +5,7 @@ Mac 起步的「多设备按键控制 + 语音输入」App：用遥控器、无�
 ## 仓库分工
 
 - 本仓库（`Sorasukiawa/VoxPalm`）：GPL-3.0-only 开源主仓库，范围见 `docs/开源范围与许可.md`。源码、文档和历史提交都按对外公开范围维护。
-- 私有仓库（`Sorasukiawa/VoxPalm-private`，本地在 `../VoxPalm-private`）：DJI 等闭源设备适配、Pro 功能、定价、调研、逆向笔记，以及进度文档 `docs/进度.md`。动手前先看进度文档。
+- 私有仓库（`Sorasukiawa/VoxPalm-private`）维护 DJI 等闭源设备适配、Pro 功能、定价、调研、逆向笔记和内部进度。维护者动手前先读私库的 `docs/进度.md`。单独工作区里可用 `git worktree list` 找到本机主目录，私库在主目录的同级 `VoxPalm-private/`。开源构建和测试可独立运行。
 
 ## 开源边界（硬规则）
 

@@ -5,7 +5,7 @@
 ## whisper.cpp
 
 - 用途：macOS 26 以下没有系统转写时，内置转写用它把声音转成字。
-- 来源：<https://github.com/ggml-org/whisper.cpp>，v1.9.5 官方预编译的 xcframework（构建号 b5454），打包在 `VoxPalm.app/Contents/Frameworks/whisper.framework`。
+- 来源：[whisper.cpp v1.9.6](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.6) 的[官方预编译 xcframework（b5907）](https://github.com/ggml-org/whisper.cpp/releases/tag/b5907)，打包在 `VoxPalm.app/Contents/Frameworks/whisper.framework`。
 - 模型不随 App 打包：用户在设置里下载 whisper.cpp 官方在 Hugging Face 上的 ggml 模型（OpenAI Whisper 模型转换而来，MIT 许可）。
 
 ```

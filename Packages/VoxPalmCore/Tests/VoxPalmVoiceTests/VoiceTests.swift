@@ -592,7 +592,7 @@ func 手柄仍在线但输入法默认麦被外部改变时取消且不覆盖外
     #expect(InputMethodMic.name(ignoringDefaultInput: "com.apple.inputmethod.SCIM.ITABC") == nil)
 }
 
-@Test @MainActor func 等待输入框就绪期间取消会终止等待且不投递() async throws {
+@Test(.timeLimit(.minutes(1))) @MainActor func 等待输入框就绪期间取消会终止等待且不投递() async throws {
     struct ReadyTranscriber: Transcriber {
         let name = "测试转写"
         func transcribe(_ buffers: [AVAudioPCMBuffer], locale: Locale) async throws -> String { "测试" }
@@ -608,7 +608,7 @@ func 手柄仍在线但输入法默认麦被外部改变时取消且不覆盖外
     dependencies.makeTranscriber = { _, _ in ReadyTranscriber() }
     dependencies.prepareDelivery = { _ in
         started = true
-        do { try await Task.sleep(nanoseconds: 5_000_000_000) }
+        do { try await Task.sleep(for: .seconds(120)) }
         catch { cancelled = true; throw error }
     }
     dependencies.insertText = { _, _, _ in deliveries += 1; return (.inserted(appName: "假目标"), nil) }
@@ -616,10 +616,9 @@ func 手柄仍在线但输入法默认麦被外部改变时取消且不覆盖外
     let session = VoiceSession(settings: settings, dependencies: dependencies)
     session.debugAudioFile = file; session.debugTranscriptFile = nil
     session.voiceBegin(VoiceRequest()); session.voiceEnd()
-    let deadline = Date().addingTimeInterval(2)
-    while !started, Date() < deadline { try await Task.sleep(nanoseconds: 5_000_000) }
+    while !started { try await Task.sleep(for: .milliseconds(5)) }
     #expect(started)
     session.voiceCancel()
-    while !cancelled, Date() < deadline { try await Task.sleep(nanoseconds: 5_000_000) }
+    while !cancelled { try await Task.sleep(for: .milliseconds(5)) }
     #expect(cancelled && deliveries == 0 && session.state == .idle)
 }

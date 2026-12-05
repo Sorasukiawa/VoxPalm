@@ -44,14 +44,14 @@ whisper.cpp 的模型：
 
 ## 界面
 
-Siri Remote、DualSense（DS5）和 DualSense Edge（DSE）的源码适配已加入，尚未包含在 beta.2 下载包。DSE 的 USB/蓝牙 23 键、八方向及回中已通过真机验证；USB 内置麦克风，以及蓝牙按键配 Mac 麦克风的 R1 说话、转写和贴字也已实测。手柄蓝牙收音仍在实验，DS5 和 Siri Remote 的真机验收尚未完成。手柄在「游戏手柄」分类选择，Siri Remote 仍需按图逐键学习；手柄「AI 编程」预设用 R1 长按说话、叉键发送。滑动触摸和摇杆移动未接入；共享监听时游戏和系统也可能收到原按键。详见[遥控器与手柄](../docs/设备兼容/遥控器与手柄.md)。
+公开测试版 beta.4 已包含 Siri Remote、DualSense（DS5）和 DualSense Edge（DSE）的按键适配。DSE 的 USB/蓝牙 23 键、八方向及回中已通过真机验证；USB 内置麦克风，以及蓝牙按键配 Mac 麦克风的 R1 说话、转写和贴字也已实测。手柄蓝牙收音仍在实验，DS5 和 Siri Remote 的真机验收尚未完成。手柄在「游戏手柄」分类选择，Siri Remote 仍需按图逐键学习；手柄「AI 编程」预设用 R1 长按说话、叉键发送。滑动触摸和摇杆移动未接入；共享监听时游戏和系统也可能收到原按键。详见[遥控器与手柄](../docs/设备兼容/遥控器与手柄.md)。
 
 设计稿在 `design/`（`VoxPalm-UI.html`），界面用 macOS 原生控件，品牌只用在三处：珊瑚色强调、菜单栏图标的状态、说话浮窗。
 
 - 菜单栏图标：平时是黑白模板图标；预录、正在听、转写中有动画；暂停监听变淡；缺权限或设备没连上时右下角带橙点。
 - 点图标弹出面板：说话键和「按住试一下」、控制 / 收音 / 出字三行状态、最近一次出字、监听开关。
 - 说话浮窗：屏幕下方正中，不抢焦点、不挡鼠标；显示正在听（音量跳动）、转写中、已输入几个字、按得太短、没听到声音等。外部输入法模式下不出，输入法有自己在听的界面（微信输入法的语音条也在屏幕下方正中）。
-- 设置窗口：设备、按键、语音、权限、Pro、关于六页。
+- 设置窗口：设备、按键、语音、手机、权限、Pro、关于。
 - 授权小窗：贴在系统设置窗口下面、跟着它走，只在系统设置在前台时出现；权限打开后打勾、自己收起。
 - 样式（2026-10-19 按本人反馈「有点简陋、像古早 Mac」改）：系统设置风格的彩色图标块、卡片、自己画的珊瑚色主按钮和中性次要按钮（系统按钮在窗口不在前台时会变灰）、引导页底部透一点珊瑚色的光；共用部件在 `Components.swift`。
 
@@ -63,7 +63,15 @@ Siri Remote、DualSense（DS5）和 DualSense Edge（DSE）的源码适配已加
 | `Packages/VoxPalmCore` · `VoxPalmEngine` | 按键 → 动作：控制设备来源、单击 / 双击 / 长按识别、键位方案、模拟按键和贴文字 |
 | `Packages/VoxPalmCore` · `VoxPalmVoice` | 语音会话：直接从选中的麦录音（预录防吞字）、系统转写（SpeechAnalyzer）和 whisper.cpp（链接官方预编译库，模型清单和下载在 `Whisper.swift`、`WhisperDownload.swift`）、外部输入法桥接 |
 | `App/` | 菜单栏界面、设置、权限引导、配置存取（`~/Library/Application Support/VoxPalm/config.json`） |
-| `tools/probe/` | 设备探针 |
+| `Packages/VoxPalmLink` | `VoxPalmLink` 定义消息和会话规则，`VoxPalmLinkNetwork` 管发现、配对和加密连接，`VoxPalmLinkUI` 管手机端交互与收音 |
+| `Mobile/` | iPhone/iPad 的 SwiftUI 入口和 Xcode 工程 |
+| `tools/probe/` | 独立设备探针，供兼容性排查 |
+
+从一条用户操作读代码：
+
+- **按键出字**。从 `ButtonEngine.handle` 看设备事件怎样变成手势和动作，再看 `VoiceSession.voiceArm/voiceBegin/voiceEnd` 怎样收音、转写。最后看 `TextDelivery.insert` 的焦点检查和 `TextInserter` 的粘贴或逐字输入。界面通过 `AppModel.wireCallbacks` 接收状态和结果。
+- **手机说话**。从 `MobilePairingView` 和 `MobileVoiceModel` 跟到 `ClientPairingModel`。Mac 的 `HostPairingModel` 把已认证设备的音频交给 `PhoneVoiceCoordinator`，再进入同一个 `VoiceSession`。`phone-devices.json` 保存设备目录，配对密钥存在系统钥匙串。[配对、重连与验收](../docs/手机配对界面.md)
+- **改键并重新打开**。引导页和按键页共用 `AIProgrammingPreset`。修改经 `AppModel.update` 同步到运行中的引擎和 `AppConfigStore`；退出前 `flushConfig` 写完待保存内容，下次启动由 `AppConfig.load` 读回。
 
 核心库的单元测试：
 
@@ -71,7 +79,7 @@ Siri Remote、DualSense（DS5）和 DualSense Edge（DSE）的源码适配已加
 cd Packages/VoxPalmCore && swift test
 ```
 
-在仓库根目录运行 `bash scripts/check.sh`，可依次检查打包脚本、核心库、探针、App 配置存储和探针参数。默认使用 2 个编译任务，`SWIFT_JOBS` 可调整；脚本强制使用开源构建，不启动正常 App 或接管真实设备。GitHub Actions 使用同一入口，另做临时签名的通用版打包；自动检查通过不等于完成设备和系统版本兼容性验收。
+在仓库根目录运行 `bash scripts/check.sh`，可检查打包脚本、手机通信、核心库、探针、Mac App 的配置与手机语音集成、iOS 模拟器编译和探针参数。默认使用 2 个编译任务，`SWIFT_JOBS` 可调整；脚本强制使用开源构建，不启动正常 App 或接管真实设备。GitHub Actions 使用同一入口，另做临时签名的通用版打包；自动检查通过不等于完成设备和系统版本兼容性验收。
 
 已验证的工具链（2026-10-24，`de5bfb3`，两边 `bash scripts/check.sh` 都通过，核心库 89、探针 8、App 11 项测试）：
 
@@ -89,7 +97,7 @@ SIGN_IDENTITY=- UNIVERSAL=1 OUTPUT_DIR="$TMPDIR/voxpalm-package" bash scripts/bu
 
 配置导入会先在配置目录生成 `config-backup-<标识>.json`，成功后可在「关于」页找到备份。读不出原配置时会保留它，界面显示保存问题，本次修改暂不自动写回；可先导出本次设置，再导入有效配置恢复保存。退出前会立即保存尚在等待写入的改动，写入失败时提供返回检查的选择。
 
-导出的设置文件去掉能认出具体设备的部分：已适配手柄、遥控器的序列号摘要、设备标识里的蓝牙地址和 USB 麦 UID 里的序列号（或端口位置）换成 `<redacted>`，选的蓝牙麦改回跟随系统默认输入（普通 HID 设备的标识由型号、设备名和连接方式组成，原样保留）。导入后按型号和连接方式认回当前连着的设备，同型号恰好一台时自动选上，否则等设备连上再认或手动选一次；本机的 `config.json` 不受影响。USB 麦同样按型号认回。所以上面「先导出再导入」恢复保存时，蓝牙麦和同型号多台的选择要重新点一次。
+导出的设置文件去掉能认出具体设备的部分：已适配手柄、遥控器的序列号摘要、设备标识里的蓝牙地址和 USB 麦 UID 里的序列号（或端口位置）换成 `<redacted>`，选的蓝牙麦改回跟随系统默认输入（普通 HID 设备的标识由型号、设备名和连接方式组成，原样保留）。自选模型的本机路径也会去掉，导入后可在「语音」中重新选择文件。自定义按键文字和打开 App 的动作仍随方案导出，分享前请检查。导入后按型号和连接方式认回当前连着的设备，同型号恰好一台时自动选上，否则等设备连上再认或手动选一次；本机的 `config.json` 不受影响。USB 麦同样按型号认回。所以上面「先导出再导入」恢复保存时，蓝牙麦和同型号多台的选择要重新点一次。
 
 另有一个用真模型的 whisper.cpp 测试，平时跳过；设 `VOXPALM_TEST_WHISPER_MODEL=<ggml 模型文件>` 才跑（用 `say -v Tingting` 合成一句中文再转回来）。
 
@@ -103,9 +111,9 @@ SIGN_IDENTITY=- UNIVERSAL=1 OUTPUT_DIR="$TMPDIR/voxpalm-package" bash scripts/bu
 |---|---|
 | `VOXPALM_CONFIG` | 用别的配置文件，不碰真正的设置；下载的 whisper.cpp 模型也跟着放到这个配置文件旁边的 `Models` |
 | `VOXPALM_DEBUG_AUDIO_FILE` | 用这个音频文件代替麦克风 |
-| `VOXPALM_DEBUG_TRANSCRIPT_FILE` | 转写结果写进这个文件，不贴到前台 App（要求回车发送的那次结尾带 ⏎）；日志里写出字目标检查的结果（「会贴到某 App」或「不贴」和原因） |
+| `VOXPALM_DEBUG_TRANSCRIPT_FILE` | 转写结果写进这个文件，不贴到前台 App（要求回车发送的那次结尾带 ⏎）；目标检查仍会运行，系统日志默认隐藏反馈详情 |
 
-画界面截图（画完就退出）：`build/VoxPalm.app/Contents/MacOS/VoxPalm --render-ui <目录>`，菜单栏图标各状态、面板、说话浮窗各状态、设置各页、引导各步、授权小窗，浅色深色各一张；`--render-live <目录>` 改用屏幕外的真窗口截引导、面板、设置几页和授权小窗（看得到玻璃效果和真按钮样式，不抢前台）。配合 `VOXPALM_CONFIG` 用测试配置画。
+画界面截图（画完就退出）：`build/VoxPalm.app/Contents/MacOS/VoxPalm --render-ui <目录>`，菜单栏图标各状态、面板、说话浮窗各状态、设置各页、引导各步、授权小窗，浅色深色各一张；`--render-live <目录>` 改用屏幕外的真窗口截引导、面板、设置几页和授权小窗（看得到玻璃效果和真按钮样式，不抢前台）。设置 `VOXPALM_CONFIG` 指向临时配置后再画图。
 
 画设备示意图（不开窗口，画完就退出）：`build/VoxPalm.app/Contents/MacOS/VoxPalm --render-diagrams <目录>`，每种示意图套上「AI 编程」预设，浅色、深色各一张 PNG；另外每种设备单独画一张 `art-<id>.png`（只有设备本体、高 600 点），用来和产品图并排对比。
 
