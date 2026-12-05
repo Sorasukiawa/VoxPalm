@@ -109,18 +109,26 @@ private func temporaryDirectory() throws -> URL {
     let hostRaw = FaultCredentials(), clientRaw = FaultCredentials()
     let hostStore = try LinkDeviceStore(url: dir.appendingPathComponent("host.json"), credentials: hostRaw)
     let clientStore = try LinkDeviceStore(url: dir.appendingPathComponent("client.json"), credentials: clientRaw)
+    let other = try LinkCredential(hostID: UUID(), clientID: clientStore.identity)
+    try clientStore.save(other); try clientStore.activate(id: other.id)
     let host = HostPairingModel(store: hostStore, loopbackOnly: true), client = ClientPairingModel(store: clientStore)
     defer { client.stop(); host.setEnabled(false) }
     #expect(!host.enabled); #expect(host.code == nil); #expect(hostRaw.values.isEmpty)
     host.setEnabled(true); host.beginPairing()
     try await eventually { host.code != nil && host.pairingPort != nil }
     client.pair(code: try #require(host.code), endpoint: .hostPort(host: "127.0.0.1", port: try #require(host.pairingPort)))
-    try await eventually { host.devices.first?.state == .paired && client.devices.first?.state == .paired }
+    try await eventually {
+        guard let device = host.devices.first, device.state == .paired else { return false }
+        return client.devices.contains { $0.id == device.id && $0.state == .paired }
+    }
     let id = try #require(host.devices.first?.id)
     #expect(host.code == nil)
     try await eventually { host.ports[id] != nil }
     client.connect(id, endpoint: .hostPort(host: "127.0.0.1", port: try #require(host.ports[id])))
     try await eventually { client.connectedID == id }
+    client.revoke(other.id)
+    #expect(client.connectedID == id)
+    #expect(try clientStore.load(id: other.id) == nil)
     let expired = try PairingInvitation(hostID: UUID(), now: .now.addingTimeInterval(-360))
     for code in ["VOXPALM1:invalid", try expired.pairingCode()] {
         client.pair(code: code)
