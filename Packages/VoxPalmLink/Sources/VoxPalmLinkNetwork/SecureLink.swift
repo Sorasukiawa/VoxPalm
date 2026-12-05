@@ -74,6 +74,10 @@ import VoxPalmLink
         guard !stopped, let binding, let channel else { return }
         channel.send(VoiceFeedbackCodec.frame(value, session: binding.sessionID))
     }
+    func sendTrackpadStatus(_ enabled: Bool) {
+        guard !stopped, let binding, let channel else { return }
+        channel.send(TrackpadStatus.frame(enabled: enabled, session: binding.sessionID))
+    }
     /// 先停止当前连接，即使钥匙串暂时不可写也不能继续控制；删除失败明确返回给 UI。
     public func revoke() throws {
         stop(); _ = session.revoke()
@@ -93,6 +97,7 @@ import VoxPalmLink
     private var closed = false
     public var onReady: (() -> Void)?
     public var onDisconnected: ((SecureLinkError?) -> Void)?
+    var onTrackpadStatus: ((Bool) -> Void)?
     public var onVoiceFeedback: ((VoiceFeedback) -> Void)?
     public init(credential: LinkCredential, endpoint: NWEndpoint) {
         self.credential = credential
@@ -137,7 +142,13 @@ import VoxPalmLink
         do {
             for body in try feedbackFramer.append(remainder) {
                 guard !closed else { return }
-                onVoiceFeedback?(try VoiceFeedbackCodec.decode(body, session: sessionID))
+                if body.first == TrackpadStatus.frameType {
+                    let enabled = try TrackpadStatus.decode(body, session: sessionID)
+                    onTrackpadStatus?(enabled)
+                } else {
+                    let value = try VoiceFeedbackCodec.decode(body, session: sessionID)
+                    onVoiceFeedback?(value)
+                }
             }
         } catch { channel.close(.protocolViolation) }
     }

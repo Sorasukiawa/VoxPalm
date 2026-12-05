@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// 不含密钥。待完成/待删除记录绝不获得连接权，失败后仍能定位并清理钥匙串项。
@@ -20,6 +21,21 @@ public struct LinkDeviceRecord: Codable, Identifiable, Equatable, Sendable {
     private let credentials: any LinkCredentialStore
     private var directory: Directory
     private var lastData: Data?
+    private var checkedRevision: DirectoryRevision?
+
+    /// 目录使用原子替换写入。每帧只取文件元数据，版本变化时才重读完整快照。
+    private struct DirectoryRevision: Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let changeSeconds: Int
+        let changeNanos: Int
+        init?(_ url: URL) {
+            var info = stat()
+            guard stat(url.path, &info) == 0 else { return nil }
+            device = info.st_dev; inode = info.st_ino
+            changeSeconds = info.st_ctimespec.tv_sec; changeNanos = info.st_ctimespec.tv_nsec
+        }
+    }
     private var locallyRevoked: Set<UUID> = []
     public var identity: UUID { directory.identity }
     public var devices: [LinkDeviceRecord] { directory.devices }
@@ -64,7 +80,7 @@ public struct LinkDeviceRecord: Codable, Identifiable, Equatable, Sendable {
                 } catch { writeError = error }
             }
             guard coordinationError == nil, writeError == nil else { throw SecureLinkError.storage }
-            lastData = data; directory = next
+            lastData = data; directory = next; checkedRevision = nil
         } catch { throw SecureLinkError.storage }
     }
 
@@ -87,6 +103,16 @@ public struct LinkDeviceRecord: Codable, Identifiable, Equatable, Sendable {
             throw SecureLinkError.storage
         }
         var next = directory; next.devices[index].state = .paired; try write(next)
+    }
+
+    /// 投递系统输入前确认共享目录仍信任这台设备，不为每次移动访问钥匙串。
+    func stillPaired(_ id: UUID) -> Bool {
+        guard !locallyRevoked.contains(id), directory.devices.contains(where: { $0.id == id && $0.state == .paired }),
+              let lastData, let revision = DirectoryRevision(url) else { return false }
+        if checkedRevision == revision { return true }
+        guard (try? Self.read(url)) == lastData, DirectoryRevision(url) == revision else { return false }
+        checkedRevision = revision
+        return true
     }
 
     public func load(id: UUID) throws -> LinkCredential? {
