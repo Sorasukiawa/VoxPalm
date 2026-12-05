@@ -10,6 +10,9 @@ import VoxPalmLinkNetwork
     private enum FeedbackSource { case none, attempt, session }
     @State private var feedbackSource: FeedbackSource = .none
     @State private var scanning = false
+    @State private var pickerScanning = false
+    @State private var cameraPermissionPending = false
+    @State private var showPairingFeedback = false
     @State private var manual = false
     @State private var code = ""
     @StateObject private var voice: MobileVoiceModel
@@ -23,9 +26,24 @@ import VoxPalmLinkNetwork
         ZStack {
             MobileRemoteView(model: model, voice: voice, quickPeer: quickPeer,
                              reconnecting: reconnectTarget != nil, connectionNotice: connectionNotice,
-                             connect: connect, settings: { settingsOpen = true })
+                             connect: connect, settings: { showPairingFeedback = false; settingsOpen = true },
+                             keepPickerDuringPrompt: pickerScanning || discoveringNewMac, scan: {
+                                 guard !model.busy, !voice.active else { return }
+                                 showPairingFeedback = false; pickerScanning = true
+                             }, showPairingFeedback: $showPairingFeedback)
         }
         .sheet(isPresented: $settingsOpen, onDismiss: clearEntry) { settingsPanel }
+        .sheet(isPresented: $pickerScanning, onDismiss: { cameraPermissionPending = false }) {
+            ScannerSheet(switchingFromMac: model.connectedID != nil, permissionPending: { pending in
+                if pickerScanning { cameraPermissionPending = pending }
+            }) { result in
+                guard pickerScanning else { return }
+                pickerScanning = false; cameraPermissionPending = false
+                guard let result, scenePhase == .active, !model.busy, !voice.active else { return }
+                showPairingFeedback = true
+                model.pair(code: result)
+            }
+        }
         .onChange(of: model.connectedID) { id in
             if let id {
                 lastConnected = id; feedbackSource = .session
@@ -35,11 +53,13 @@ import VoxPalmLinkNetwork
         .tint(Color(red: 0.9, green: 0.31, blue: 0.28))
         .onChange(of: scenePhase) { phase in
             if phase != .active { voice.cancel() } else { voice.refreshPermission() }
-            if phase == .background || (phase == .inactive && !voice.requestingPermission) { model.stop(); feedbackSource = .none }
-            if phase == .background { clearEntry(); settingsOpen = false }
+            if phase == .background || (phase == .inactive && !voice.requestingPermission && !cameraPermissionPending && !discoveringNewMac) { model.stop(); feedbackSource = .none }
+            if phase == .background { clearEntry(); settingsOpen = false; pickerScanning = false; cameraPermissionPending = false; showPairingFeedback = false }
         }
         .onDisappear { voice.cancel(); model.stop() }
     }
+
+    private var discoveringNewMac: Bool { showPairingFeedback && model.busy && model.connectedID == nil }
 
     private var connectionNotice: String? {
         guard model.connectedID == nil, !model.busy, feedbackSource != .none else { return nil }
@@ -52,7 +72,7 @@ import VoxPalmLinkNetwork
     }
     private var quickPeer: UUID? { reconnectTarget ?? (paired.count == 1 ? paired.first?.id : nil) }
     private func connect(_ id: UUID) {
-        settingsOpen = false; feedbackSource = .attempt
+        settingsOpen = false; showPairingFeedback = false; feedbackSource = .attempt
         model.connect(id)
     }
     private func clearEntry() { scanning = false; manual = false; code = "" }

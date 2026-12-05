@@ -4,15 +4,17 @@ import SwiftUI
 import UIKit
 
 struct ScannerSheet: View {
+    var switchingFromMac = false
+    var permissionPending: (Bool) -> Void = { _ in }
     let completion: (String?) -> Void
     @State private var problem: String?
     @StateObject private var lifetime = ScanLifetime()
     var body: some View {
         NavigationStack {
             ZStack {
-                QRScanner(lifetime: lifetime, onCode: { code in lifetime.finish { completion(code) } }, onProblem: { problem = $0 })
+                QRScanner(lifetime: lifetime, permissionPending: permissionPending, onCode: { code in lifetime.finish { completion(code) } }, onProblem: { problem = $0 })
                 VStack {
-                    Text(problem ?? "对准 Mac 上掌声显示的二维码")
+                    Text(problem ?? (switchingFromMac ? "对准新 Mac 上掌声的二维码。有效配对码会结束当前连接并开始新配对。" : "对准 Mac 上掌声显示的二维码"))
                         .padding().background(.regularMaterial).clipShape(RoundedRectangle(cornerRadius: 12))
                     Spacer()
                 }.padding()
@@ -26,10 +28,11 @@ struct ScannerSheet: View {
 
 private struct QRScanner: UIViewControllerRepresentable {
     let lifetime: ScanLifetime
+    let permissionPending: (Bool) -> Void
     let onCode: (String) -> Void
     let onProblem: (String) -> Void
     func makeUIViewController(context: Context) -> ScannerController {
-        let controller = ScannerController(onCode: onCode, onProblem: onProblem)
+        let controller = ScannerController(permissionPending: permissionPending, onCode: onCode, onProblem: onProblem)
         lifetime.stopCamera = { [weak controller] in controller?.close() }
         return controller
     }
@@ -67,11 +70,14 @@ private final class CameraWorker: @unchecked Sendable {
 private final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     private let worker = CameraWorker()
     private var preview: AVCaptureVideoPreviewLayer?
+    private let permissionPending: (Bool) -> Void
     private let onCode: (String) -> Void
     private let onProblem: (String) -> Void
     private var visible = false
     private var finished = false
-    init(onCode: @escaping (String) -> Void, onProblem: @escaping (String) -> Void) {
+    private var awaitingPermission = false
+    init(permissionPending: @escaping (Bool) -> Void, onCode: @escaping (String) -> Void, onProblem: @escaping (String) -> Void) {
+        self.permissionPending = permissionPending
         self.onCode = onCode; self.onProblem = onProblem; super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { nil }
@@ -98,13 +104,17 @@ private final class ScannerController: UIViewController, AVCaptureMetadataOutput
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized: start()
         case .notDetermined:
+            guard !awaitingPermission else { return }
+            setPermissionPending(true)
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 DispatchQueue.main.async {
-                    guard let self, self.visible, !self.finished else { return }
-                    if granted { self.start() } else { self.onProblem("相机未获授权。可返回使用长码，或在系统设置中开启相机权限。") }
+                    guard let self else { return }
+                    self.setPermissionPending(false)
+                    guard self.visible, !self.finished else { return }
+                    if granted { self.start() } else { self.onProblem("相机未获授权。可在掌声设置中使用长码，或在系统设置中开启相机权限。") }
                 }
             }
-        default: onProblem("相机未获授权。可返回使用长码，或在系统设置中开启相机权限。")
+        default: onProblem("相机未获授权。可在掌声设置中使用长码，或在系统设置中开启相机权限。")
         }
     }
     private func start() {
@@ -112,11 +122,15 @@ private final class ScannerController: UIViewController, AVCaptureMetadataOutput
         worker.start(delegate: self) { [weak self] in
             DispatchQueue.main.async {
                 guard let self, self.visible, !self.finished else { return }
-                self.onProblem("相机暂时不可用，请返回使用长码。")
+                self.onProblem("相机暂时不可用，可在掌声设置中使用长码。")
             }
         }
     }
-    func close() { visible = false; finished = true; worker.stop() }
+    private func setPermissionPending(_ value: Bool) {
+        guard awaitingPermission != value else { return }
+        awaitingPermission = value; permissionPending(value)
+    }
+    func close() { visible = false; finished = true; setPermissionPending(false); worker.stop() }
     deinit { NotificationCenter.default.removeObserver(self); worker.stop() }
     func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject], from connection: AVCaptureConnection) {
         guard visible, !finished, UIApplication.shared.applicationState == .active,

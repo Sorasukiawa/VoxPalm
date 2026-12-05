@@ -246,10 +246,11 @@ public extension SecureLinkError {
     public func pair(code: String) { pair(code: code, endpoint: nil) }
     // 测试注入回环端口；正常界面只允许按邀请标识发现。
     func pair(code: String, endpoint: NWEndpoint?) {
-        stop()
         do {
             let invitation = try PairingInvitation(code: code.trimmingCharacters(in: .whitespacesAndNewlines))
             guard let id = UUID(uuidString: invitation.serviceName) else { throw SecureLinkError.invalidCode }
+            // 在旧会话仍可用时先校验邀请，错误或过期的二维码不应断开当前 Mac。
+            stop()
             busy = true; message = "正在寻找这台 Mac…"
             let token = generation
             find(id, pairing: true, endpoint: endpoint) { [weak self] endpoint in
@@ -273,7 +274,10 @@ public extension SecureLinkError {
                     exchange.start()
                 } catch { self.fail((error as? SecureLinkError) ?? .connection) }
             }
-        } catch { message = ((error as? SecureLinkError) ?? .invalidCode).userMessage }
+        } catch {
+            if busy { stop() }
+            message = ((error as? SecureLinkError) ?? .invalidCode).userMessage
+        }
     }
     public func connect(_ id: UUID) { connect(id, endpoint: nil) }
     func connect(_ id: UUID, endpoint: NWEndpoint?) {
