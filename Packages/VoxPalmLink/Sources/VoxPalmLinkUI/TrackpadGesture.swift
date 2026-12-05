@@ -6,6 +6,7 @@ import VoxPalmLink
 struct TrackpadGesture {
     private enum Mode { case idle, finger, scroll, suppressed }
     private var mode = Mode.idle
+    var tracking: Bool { mode == .finger || mode == .scroll }
     private var origin = CGPoint.zero
     private var delivered = CGPoint.zero
     private var beganAt: TimeInterval = 0
@@ -22,7 +23,7 @@ struct TrackpadGesture {
     }
 
     mutating func moved(center: CGPoint) -> TrackpadInput? {
-        guard mode == .finger || mode == .scroll else { return nil }
+        guard tracking else { return nil }
         if mode == .finger && !moving {
             guard hypot(center.x - origin.x, center.y - origin.y) >= 5 else { return nil }
             moving = true

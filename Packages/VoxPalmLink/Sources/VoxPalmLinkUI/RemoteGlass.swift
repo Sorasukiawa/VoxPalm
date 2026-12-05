@@ -30,13 +30,24 @@ struct RemoteGlass<S: InsettableShape>: View {
     }
 }
 
+struct RemoteToolbarPress: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.76 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: configuration.isPressed ? 0.08 : 0.16),
+                       value: configuration.isPressed)
+    }
+}
+
 /// 从面板中心对齐整张点阵；绘制一次路径，不为每个点创建视图。
 struct TrackpadDots: View {
     @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
         Canvas { context, size in
             let pitch: CGFloat = 10
-            let radius: CGFloat = 0.88
+            let radius: CGFloat = 0.68
             let margin: CGFloat = 5
             let xStart = (size.width / 2 - margin).truncatingRemainder(dividingBy: pitch) + margin
             let yStart = (size.height / 2 - margin).truncatingRemainder(dividingBy: pitch) + margin
@@ -46,7 +57,7 @@ struct TrackpadDots: View {
                     dots.addEllipse(in: CGRect(x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius))
                 }
             }
-            context.fill(dots, with: .color(.white.opacity(contrast == .increased ? 0.38 : 0.25)))
+            context.fill(dots, with: .color(.white.opacity(contrast == .increased ? 0.30 : 0.13)))
         }
         .accessibilityHidden(true).allowsHitTesting(false)
     }

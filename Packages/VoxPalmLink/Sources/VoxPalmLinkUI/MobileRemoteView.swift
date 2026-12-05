@@ -7,24 +7,32 @@ import VoxPalmLinkNetwork
 @MainActor struct MobileRemoteView: View {
     @ObservedObject var model: ClientPairingModel
     @ObservedObject var voice: MobileVoiceModel
+    let quickPeer: UUID?
     let reconnecting: Bool
     let connectionNotice: String?
-    let choose: () -> Void
+    let connect: (UUID) -> Void
     let settings: () -> Void
     @State private var showingVoiceResult = true
     @State private var editing = false
+    @State private var picker = DevicePickerTransition()
+    private var choosing: Bool { picker.expanded }
+    private var inputBlocked: Bool { picker.blocksInput }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 54
     @Environment(\.dynamicTypeSize) private var typeSize
     private let coral = Color(red: 1, green: 0.47, blue: 0.40)
 
     private var deviceName: String {
+        if choosing { return "选择 Mac" }
         if model.busy { return "连接中…" }
         if let id = model.connectedID {
             return model.devices.firstIndex(where: { $0.id == id }).map { "Mac \($0 + 1)" } ?? "Mac"
         }
-        return reconnecting ? "重新连接" : "连接 Mac"
+        return "连接 Mac"
     }
     private var keysEnabled: Bool {
-        model.connectedID != nil && !voice.active && model.trackpadEnabled == true && model.editingFeedback != nil
+        !inputBlocked && model.connectedID != nil && !voice.active && model.trackpadEnabled == true && model.editingFeedback != nil
     }
 
     var body: some View {
@@ -38,10 +46,14 @@ import VoxPalmLinkNetwork
                     .padding(.bottom, wide ? 10 : min(30, proxy.size.height * 0.036))
                 if wide {
                     HStack(spacing: 16) {
-                        pad
+                        VStack(spacing: 0) {
+                            choicesIfOpen(maxHeight: proxy.size.height * 0.31, edge: edge)
+                            pad
+                        }
                         buttons(width: min(282, width * 0.42))
                     }
                 } else {
+                    choicesIfOpen(maxHeight: proxy.size.height * 0.34, edge: edge)
                     pad
                     buttons(width: width - 2 * edge)
                         .padding(.top, min(44, max(18, proxy.size.height * 0.047)))
@@ -52,9 +64,85 @@ import VoxPalmLinkNetwork
             .padding(.bottom, wide ? 6 : min(26, proxy.size.height * 0.027))
             .frame(maxWidth: 700).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .modifier(PickerProgressObserver(progress: choosing ? 1 : 0) { [id = picker.id] in
+            if #unavailable(iOS 17), let id { picker.finish(id) }
+        })
         .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .sheet(isPresented: $editing) { editor }
+        .onChange(of: model.connectedID) { _ in
+            editing = false; showingVoiceResult = true
+        }
+        .onChange(of: scenePhase) { if $0 != .active { resetPicker() } }
+        .onDisappear { resetPicker() }
+    }
+
+    private func setChoosing(_ value: Bool) {
+        guard choosing != value, !value || !voice.active else { return }
+        let id = UUID()
+        let change = { picker.begin(expanded: value, id: id) }
+        if reduceMotion {
+            change(); picker.finish(id)
+        } else if #available(iOS 17, *) {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.91), completionCriteria: .removed, change) {
+                picker.finish(id)
+            }
+        } else {
+            withAnimation(.easeInOut(duration: 0.25), change)
+        }
+    }
+    private func resetPicker() { picker = DevicePickerTransition() }
+
+    @ViewBuilder private func choicesIfOpen(maxHeight: CGFloat, edge: CGFloat) -> some View {
+        if choosing {
+            deviceRows(maxHeight: maxHeight, edge: edge)
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: -8)))
+        }
+    }
+
+    private func deviceRows(maxHeight: CGFloat, edge: CGFloat) -> some View {
+        let rows = model.devices.enumerated().filter { $0.element.state == .paired }
+        let height = max(1, CGFloat(rows.count)) * rowHeight
+        return ScrollView(.vertical, showsIndicators: height > maxHeight) {
+            VStack(spacing: 0) {
+                if rows.isEmpty {
+                    Button {
+                        setChoosing(false); settings()
+                    } label: {
+                        HStack { Label("配对新 Mac", systemImage: "plus.circle"); Spacer(); Image(systemName: "chevron.right") }
+                            .frame(minHeight: rowHeight).contentShape(Rectangle())
+                    }.accessibilityIdentifier("remote.pair")
+                } else {
+                    ForEach(rows, id: \.element.id) { index, device in
+                        let current = model.connectedID == device.id
+                        Button {
+                            setChoosing(false)
+                            if !current { connect(device.id) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "laptopcomputer").font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.black).frame(width: 23, height: 23)
+                                    .background(.white, in: RoundedRectangle(cornerRadius: 5))
+                                Text("Mac \(index + 1)").font(.body.weight(.medium))
+                                Spacer(minLength: 6)
+                                Text(current ? "已连接" : "连接").font(.subheadline)
+                                    .padding(.horizontal, 13).padding(.vertical, 6)
+                                    .background(Color(white: 0.16), in: Capsule())
+                            }.frame(height: rowHeight).contentShape(Rectangle())
+                        }
+                        .disabled(model.busy)
+                        .accessibilityLabel("Mac \(index + 1)，" + (current ? "已连接" : "连接"))
+                        .accessibilityIdentifier("remote.peer.\(index + 1)")
+                    }
+                }
+            }
+            .padding(.leading, edge * (typeSize.isAccessibilitySize ? 0.7 : 3.7)).padding(.trailing, edge * 1.2)
+        }
+        .frame(height: min(height, maxHeight))
+        .scrollDisabled(height <= maxHeight)
+        .buttonStyle(RemoteToolbarPress())
+        .padding(.bottom, min(18, rowHeight * 0.26))
+        .accessibilityAction(.escape) { setChoosing(false) }
     }
 
     private func header(side: CGFloat) -> some View {
@@ -65,34 +153,52 @@ import VoxPalmLinkNetwork
                     .contentShape(Circle())
             }
             .accessibilityLabel("编辑工具").accessibilityIdentifier("remote.edit")
-            Button(action: choose) {
+            .opacity(choosing ? 0 : 1).allowsHitTesting(!inputBlocked).accessibilityHidden(inputBlocked)
+            Button { setChoosing(!choosing) } label: {
                 HStack(spacing: 9) {
-                    Image(systemName: "laptopcomputer")
+                    if !choosing { Image(systemName: "laptopcomputer").transition(.opacity) }
                     Text(deviceName).fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.75)
                     Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(choosing ? 90 : 0))
                 }
                 .frame(maxWidth: .infinity).frame(height: side)
                 .background { RemoteGlass(shape: Capsule()) }.contentShape(Capsule())
             }
-            .accessibilityLabel(deviceName).accessibilityIdentifier("remote.devices")
+            .accessibilityLabel(deviceName).accessibilityValue(choosing ? "已展开" : "已收起")
+            .accessibilityIdentifier("remote.devices")
             Button(action: settings) {
                 Image(systemName: "gearshape").font(.system(size: side * 0.44, weight: .medium))
                     .frame(width: side, height: side).background { RemoteGlass(shape: Circle()) }
                     .contentShape(Circle())
             }
             .accessibilityLabel("设置").accessibilityIdentifier("remote.settings")
+            .opacity(choosing ? 0 : 1).allowsHitTesting(!inputBlocked).accessibilityHidden(inputBlocked)
         }
-        .buttonStyle(.plain).disabled(voice.active)
+        .buttonStyle(RemoteToolbarPress()).disabled(voice.active)
     }
 
     private var pad: some View {
         let shape = RoundedRectangle(cornerRadius: 36, style: .continuous)
         return ZStack {
             RemoteGlass(shape: shape, isPad: true)
-            TrackpadDots()
-            if model.connectedID == nil {
-                hint(model.busy ? "正在连接 Mac…" : "连接 Mac 后即可控制")
-                    .accessibilityIdentifier("remote.offline")
+            TrackpadDots().opacity(choosing ? 0.35 : 1)
+            if choosing {
+                Button { setChoosing(false) } label: { Color.clear.contentShape(Rectangle()) }
+                    .buttonStyle(.plain).accessibilityLabel("收起设备列表")
+            } else if inputBlocked {
+                Color.clear.accessibilityHidden(true)
+            } else if model.connectedID == nil {
+                VStack(spacing: 10) {
+                    hint(model.busy ? "正在连接 Mac…" : "连接 Mac 后即可控制")
+                        .accessibilityIdentifier("remote.offline")
+                    if let quickPeer, !model.busy {
+                        Button { connect(quickPeer) } label: {
+                            Text(reconnecting ? "重新连接" : "连接已配对的 Mac")
+                                .padding(.horizontal, 16).frame(minHeight: 44)
+                                .background { RemoteGlass(shape: Capsule()) }
+                        }.buttonStyle(RemoteToolbarPress()).accessibilityIdentifier("remote.reconnect")
+                    }
+                }
             } else if voice.active {
                 VStack(spacing: 12) {
                     hint(voice.message)
@@ -102,7 +208,11 @@ import VoxPalmLinkNetwork
                     }.buttonStyle(.plain)
                 }
             } else if model.trackpadEnabled == true {
-                TrackpadSurface(send: model.sendTrackpad)
+                TrackpadSurface { input in
+                    guard !inputBlocked, !voice.active else { return }
+                    model.sendTrackpad(input)
+                }
+                    .id(model.connectedID).transition(.identity)
                     .accessibilityIdentifier("remote.pad")
             } else {
                 hint(model.trackpadEnabled == nil ? "触控板需要支持此功能的 Mac 版掌声" : "在 Mac 的「手机」设置中为这台手机开启触控板")
@@ -110,7 +220,7 @@ import VoxPalmLinkNetwork
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottom) {
-            if !voice.active, !editing, let message = notice {
+            if !choosing, !voice.active, !editing, let message = notice {
                 hint(message).padding(.bottom, 12).allowsHitTesting(false)
             }
         }
@@ -136,35 +246,48 @@ import VoxPalmLinkNetwork
         }
         .padding(.horizontal, width * 0.036)
         .frame(width: width)
+        .id(model.connectedID)
+        .opacity(choosing ? 0.48 : 1)
+        .allowsHitTesting(!inputBlocked)
     }
 
     private func editKey(_ key: RemoteEditingKey, diameter: CGFloat) -> some View {
         Image(systemName: key.symbol)
             .font(.system(size: diameter * 0.34, weight: .medium))
-            .foregroundStyle(.white.opacity(keysEnabled ? 1 : 0.48))
+            .foregroundStyle(.white.opacity(choosing || keysEnabled ? 1 : 0.48))
             .frame(width: diameter, height: diameter)
             .background { RemoteGlass(shape: Circle()) }.accessibilityHidden(true)
             .overlay {
-                EditingKeyControl(key: key, title: key.title, enabled: keysEnabled) { phase in
-                    if phase == .down { showingVoiceResult = false }
-                    model.sendEditingKey(key, phase: phase)
+                if !inputBlocked {
+                    EditingKeyControl(key: key, title: key.title, enabled: keysEnabled) { phase in
+                        if phase == .down {
+                            guard keysEnabled else { return }
+                            showingVoiceResult = false
+                        }
+                        model.sendEditingKey(key, phase: phase == .up && !keysEnabled ? .cancel : phase)
+                    }
                 }
             }
     }
 
     private func voiceKey(diameter: CGFloat) -> some View {
-        let online = model.connectedID != nil
+        let online = model.connectedID != nil && !inputBlocked
         let recording = voice.phase == .recording
         let title = recording ? "松开后转写" : "按住说话"
         return Image(systemName: recording ? "waveform" : "mic.fill")
             .font(.system(size: diameter * 0.38, weight: .medium))
-            .foregroundStyle(recording ? coral : .white.opacity(online ? 1 : 0.58))
+            .foregroundStyle(recording ? coral : .white.opacity(choosing || online ? 1 : 0.58))
             .frame(width: diameter, height: diameter)
             .background { RemoteGlass(shape: Circle()) }.accessibilityHidden(true)
             .overlay {
-                if voice.microphoneAllowed {
+                if inputBlocked {
+                    Color.clear.accessibilityHidden(true)
+                } else if voice.microphoneAllowed {
                     HoldToTalkButton(title: title, enabled: online && ![.finishing, .transcribing].contains(voice.phase),
-                                     active: voice.active, begin: { showingVoiceResult = true; voice.begin() },
+                                     active: voice.active, begin: {
+                                         guard !inputBlocked else { return }
+                                         showingVoiceResult = true; voice.begin()
+                                     },
                                      release: voice.release, cancel: { voice.cancel() })
                 } else {
                     Button { showingVoiceResult = true; voice.requestPermission() } label: {
