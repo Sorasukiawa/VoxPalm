@@ -22,7 +22,8 @@ import VoxPalmLinkNetwork
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var microphoneAllowed: Bool
     @Published private(set) var requestingPermission = false
-    @Published private(set) var message = "按住说话，松开后在 Mac 上转写。"
+    static let idleMessage = "按住说话，松开后在 Mac 上转写。"
+    @Published private(set) var message = MobileVoiceModel.idleMessage
     private let microphone: any MobileAudioSource
     private let connection: Connection
     private var id: UUID?

@@ -5,7 +5,7 @@ import VoxPalmLinkNetwork
 @MainActor public struct MobilePairingView: View {
     @ObservedObject private var model: ClientPairingModel
     @Environment(\.scenePhase) private var scenePhase
-    @State private var trackpadOpen = false
+    @State private var managing = false
     @State private var scanning = false
     @State private var manual = false
     @State private var code = ""
@@ -16,15 +16,23 @@ import VoxPalmLinkNetwork
     }
     public var body: some View {
         ZStack {
-            if trackpadOpen, model.trackpadEnabled == true {
-                MobileTrackpad(send: model.sendTrackpad, close: { trackpadOpen = false })
+            if let id = model.connectedID {
+                MobileRemoteView(model: model, voice: voice, deviceID: id, manage: { managing = true })
             } else { pairingHome }
         }
-        .onChange(of: model.trackpadEnabled) { if $0 != true { trackpadOpen = false } }
+        .sheet(isPresented: $managing) {
+            NavigationStack {
+                List { deviceRows }
+                    .navigationTitle("连接管理").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { managing = false } } }
+            }.presentationDetents([.medium, .large])
+        }
+        .onChange(of: model.connectedID) { _ in managing = false }
         .tint(Color(red: 0.9, green: 0.31, blue: 0.28))
         .onChange(of: scenePhase) { phase in
             if phase != .active { voice.cancel() } else { voice.refreshPermission() }
-            if phase != .active { model.stop() }
+            // 首次麦克风授权会短暂进入 inactive。真正退到后台仍须结束连接。
+            if phase == .background || (phase == .inactive && !voice.requestingPermission) { model.stop() }
             if phase == .background { scanning = false; manual = false; code = "" }
         }
         .onDisappear { voice.cancel(); model.stop() }
@@ -33,34 +41,6 @@ import VoxPalmLinkNetwork
     private var pairingHome: some View {
         NavigationStack {
             List {
-                if model.connectedID != nil {
-                    Section {
-                        Button { trackpadOpen = true } label: {
-                            Label("打开触控板", systemImage: "rectangle.and.hand.point.up.left")
-                        }
-                        .disabled(model.trackpadEnabled != true || voice.active)
-                    } footer: {
-                        if model.trackpadEnabled != true {
-                            Text(model.trackpadEnabled == nil ? "需要支持触控板的 Mac 版掌声。" : "在 Mac 设置的「手机」页，为这台手机开启触控板。")
-                        }
-                    }
-                }
-                Section("手机收音") {
-                    if !voice.microphoneAllowed {
-                        Button("启用手机麦克风") { voice.requestPermission() }.disabled(voice.requestingPermission)
-                        Text("只在你按住说话并且 Mac 接受后录音，声音经加密连接送到 Mac 本地转写。")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if model.connectedID != nil {
-                        HoldToTalkButton(title: voice.phase == .recording ? "松开后转写" : "按住说话",
-                            enabled: voice.microphoneAllowed && ![.finishing, .transcribing].contains(voice.phase),
-                            active: voice.active,
-                            begin: voice.begin, release: voice.release, cancel: { voice.cancel() })
-                            .frame(height: 116).listRowSeparator(.hidden)
-                    }
-                    Text(voice.message).foregroundStyle(.secondary)
-                    if voice.active { Button("取消本次语音", role: .destructive) { voice.cancel() } }
-                }
                 Section {
                     VStack(alignment: .leading, spacing: 12) {
                         Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 40)).foregroundStyle(.tint)
@@ -73,25 +53,11 @@ import VoxPalmLinkNetwork
                         .disabled(model.busy || model.connectedID != nil)
                     if model.busy { ProgressView(); Button("取消") { model.stop() } }
                 }
-                Section("我的 Mac") {
-                    if model.devices.isEmpty { Text("还没有配对的 Mac").foregroundStyle(.secondary) }
-                    ForEach(Array(model.devices.enumerated()), id: \.element.id) { index, device in
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label("Mac \(index + 1)", systemImage: "laptopcomputer")
-                            if device.state == .paired {
-                                if model.connectedID == device.id {
-                                    Text("已连接").foregroundStyle(.green)
-                                    Button("发送连接测试") { model.sendTest() }.buttonStyle(.borderedProminent).disabled(voice.active)
-                                    Text("在 Mac「手机」页查看次数。此按钮不会录音或操作其他 App。")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                    Button("断开连接") { model.stop() }
-                                } else { Button("连接") { model.connect(device.id) }.disabled(model.busy) }
-                            } else { Text("上次配对未完成或仍需清理").font(.caption).foregroundStyle(.secondary) }
-                            Button(device.state == .paired ? "移除配对" : "重试清理", role: .destructive) { model.revoke(device.id) }
-                        }
-                        // List 的默认按钮响应整行，连接和移除必须分别命中。
-                        .buttonStyle(.borderless)
-                        .padding(.vertical, 6)
+                deviceRows
+                if !voice.microphoneAllowed {
+                    Section {
+                        Button("启用手机麦克风") { voice.requestPermission() }.disabled(voice.requestingPermission)
+                        if voice.message != MobileVoiceModel.idleMessage { Text(voice.message).font(.footnote) }
                     }
                 }
                 Section {
@@ -128,6 +94,30 @@ import VoxPalmLinkNetwork
         }
 
     }
+    @ViewBuilder private var deviceRows: some View {
+        Section("我的 Mac") {
+            if model.devices.isEmpty { Text("还没有配对的 Mac").foregroundStyle(.secondary) }
+            ForEach(Array(model.devices.enumerated()), id: \.element.id) { index, device in
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Mac \(index + 1)", systemImage: "laptopcomputer")
+                    if device.state == .paired {
+                        if model.connectedID == device.id {
+                            Text("已连接").foregroundStyle(.green)
+                            Button("发送连接测试") { model.sendTest() }.buttonStyle(.borderedProminent).disabled(voice.active)
+                            Text("在 Mac「手机」页查看次数。此按钮不会录音或操作其他 App。")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Button("断开连接") { model.stop() }
+                        } else { Button("连接") { model.connect(device.id) }.disabled(model.busy) }
+                    } else { Text("上次配对未完成或仍需清理").font(.caption).foregroundStyle(.secondary) }
+                    Button(device.state == .paired ? "移除配对" : "重试清理", role: .destructive) { model.revoke(device.id) }
+                }
+                // List 的默认按钮响应整行，连接和移除必须分别命中。
+                .buttonStyle(.borderless)
+                .padding(.vertical, 6)
+            }
+        }
+    }
+
 }
 
 #if DEBUG

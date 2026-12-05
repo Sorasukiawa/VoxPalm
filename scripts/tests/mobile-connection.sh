@@ -12,6 +12,7 @@ tap() {
 }
 
 tap '连接'
+tap '连接管理，Mac 1'
 tap '发送连接测试'
 tap '断开连接'
 for attempt in {1..20}; do

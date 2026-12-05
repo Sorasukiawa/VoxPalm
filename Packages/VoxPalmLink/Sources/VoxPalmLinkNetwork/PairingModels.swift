@@ -28,6 +28,9 @@ public extension SecureLinkError {
     @Published public private(set) var trackpadPeer: UUID?
     public var canUseTrackpad: () -> Bool = { false }
     public var onTrackpadInput: ((TrackpadInput) -> Void)?
+    public var prepareEditingKey: ((RemoteEditingKey) -> (() -> Bool)?)?
+    private var editingClients: Set<UUID> = []
+    private var pendingKey: (key: RemoteEditingKey, post: (() -> Bool)?)?
     private var tapPending = false
     private let store: LinkDeviceStore
     private let loopbackOnly: Bool
@@ -51,6 +54,7 @@ public extension SecureLinkError {
             for device in devices where device.state == .paired { startHost(device.id) }
         } else {
             generation = UUID(); cancelPairing()
+            editingClients.removeAll(); pendingKey = nil
             trackpadClients.removeAll(); trackpadPeer = nil; tapPending = false
             for id in Array(hosts.keys) { onPeerDisconnected?(id) }
             let old = Array(hosts.values); hosts.removeAll(); states.removeAll(); ports.removeAll()
@@ -129,6 +133,13 @@ public extension SecureLinkError {
                 case let .button(button) where button.id == TrackpadStatus.query && button.phase == .up:
                     self.trackpadClients.insert(id)
                     host.sendTrackpadStatus(self.trackpadPeer == id)
+                case let .button(button) where button.id == EditingKeyFeedback.query && button.phase == .up:
+                    self.editingClients.insert(id)
+                    host.sendEditingKeyFeedback(.available)
+                case let .button(button):
+                    if let key = RemoteEditingKey(rawValue: button.id) {
+                        self.receiveEditingKey(key, phase: button.phase, from: id)
+                    }
                 case let .pointer(pointer): self.receivePointer(pointer, from: id)
                 case .audioStart, .audioChunk, .audioEnd, .audioCancel: self.onAudioMessage?(id, value)
                 default: break
@@ -152,27 +163,45 @@ public extension SecureLinkError {
                 hosts[previous]?.sendTrackpadStatus(false)
             }
             trackpadPeer = peer
-            message = "已允许所选手机控制触控板。"
+            message = "已允许所选手机使用触控板与编辑键。"
         } else {
             guard trackpadPeer == peer else { return }
             trackpadPeer = nil
             message = "手机触控板已关闭。"
         }
-        tapPending = false
+        pendingKey = nil; tapPending = false
         hosts[peer]?.sendTrackpadStatus(enabled)
     }
     public func suspendTrackpad() {
         if let peer = trackpadPeer { setTrackpad(false, for: peer) }
     }
     private func forgetTrackpad(_ peer: UUID) {
+        editingClients.remove(peer)
         trackpadClients.remove(peer)
         if trackpadPeer == peer {
-            trackpadPeer = nil; tapPending = false; message = "手机已断开，触控板已关闭。"
+            trackpadPeer = nil; pendingKey = nil; tapPending = false; message = "手机已断开，触控板已关闭。"
+        }
+    }
+    private func acceptsControl(from peer: UUID) -> Bool {
+        guard trackpadPeer == peer else { return false }
+        guard canUseTrackpad(), store.stillPaired(peer) else { suspendTrackpad(); return false }
+        return true
+    }
+    private func receiveEditingKey(_ key: RemoteEditingKey, phase: ButtonPhase, from peer: UUID) {
+        guard editingClients.contains(peer), acceptsControl(from: peer) else { return }
+        switch phase {
+        case .down: pendingKey = (key, prepareEditingKey?(key))
+        case .cancel: pendingKey = nil
+        case .up:
+            let pending = pendingKey
+            pendingKey = nil
+            guard let pending, pending.key == key else { return }
+            let posted = pending.post?() == true
+            hosts[peer]?.sendEditingKeyFeedback(posted ? .posted : .blocked)
         }
     }
     private func receivePointer(_ pointer: PointerMessage, from peer: UUID) {
-        guard trackpadPeer == peer else { return }
-        guard canUseTrackpad(), store.stillPaired(peer) else { suspendTrackpad(); return }
+        guard acceptsControl(from: peer) else { return }
         switch pointer {
         case let .move(x, y):
             tapPending = false; onTrackpadInput?(.move(x: x, y: y))
@@ -202,12 +231,14 @@ public extension SecureLinkError {
     @Published public private(set) var connectedID: UUID?
     /// nil 包括尚未收到状态及只支持语音的旧版 Mac。
     @Published public private(set) var trackpadEnabled: Bool?
+    @Published public private(set) var editingFeedback: EditingKeyFeedback?
     private let store: LinkDeviceStore
     private var discovery: LinkDiscovery?
     private var pairing: PairingClient?
     private var client: SecureLinkClient?
     private var deadline: Task<Void, Never>?
     private var generation = UUID()
+    private var pressedEditingKeys: Set<RemoteEditingKey> = []
     public var onConnectionEnded: (() -> Void)?
     public var onVoiceFeedback: ((VoiceFeedback) -> Void)?
     public init(store: LinkDeviceStore) { self.store = store; devices = store.devices }
@@ -253,8 +284,13 @@ public extension SecureLinkError {
             find(id, pairing: false, endpoint: endpoint) { [weak self] endpoint in
                 guard let self, self.generation == token else { return }
                 let client = SecureLinkClient(credential: credential, endpoint: endpoint); self.client = client
+                client.onEditingKeyFeedback = { [weak self] feedback in
+                    guard let self, self.generation == token else { return }
+                    self.editingFeedback = feedback
+                }
                 client.onTrackpadStatus = { [weak self] enabled in
                     guard let self, self.generation == token else { return }
+                    if !enabled { self.cancelEditingKeys() }
                     self.trackpadEnabled = enabled
                 }
                 client.onVoiceFeedback = { [weak self] value in
@@ -265,6 +301,7 @@ public extension SecureLinkError {
                     self.finishSearch(); self.busy = false; self.connectedID = id
                     self.message = "已连接。可以使用手机麦克风，在 Mac 上转写。"
                     self.sendButton(TrackpadStatus.query)
+                    self.sendButton(EditingKeyFeedback.query)
                 }
                 client.onDisconnected = { [weak self] _ in
                     guard let self, self.generation == token else { return }; self.fail(.connection)
@@ -297,7 +334,8 @@ public extension SecureLinkError {
         generation = UUID(); finishSearch()
         let exchange = pairing; pairing = nil; exchange?.cancel()
         let old = client; client = nil; old?.stop()
-        busy = false; connectedID = nil; trackpadEnabled = nil; devices = store.devices; message = "连接已停止，可点击连接重试。"
+        pressedEditingKeys.removeAll()
+        busy = false; connectedID = nil; trackpadEnabled = nil; editingFeedback = nil; devices = store.devices; message = "连接已停止，可点击连接重试。"
         onConnectionEnded?()
     }
     private func fail(_ error: SecureLinkError) { stop(); message = error.userMessage }
@@ -312,6 +350,20 @@ public extension SecureLinkError {
                 try client.send(.pointer(.button(.primary, .up)))
             }
         } catch { fail(.connection) }
+    }
+    public func sendEditingKey(_ key: RemoteEditingKey, phase: ButtonPhase) {
+        guard let client, connectedID != nil else { return }
+        switch phase {
+        case .down:
+            guard trackpadEnabled == true, editingFeedback != nil, pressedEditingKeys.insert(key).inserted else { return }
+        case .up, .cancel:
+            guard pressedEditingKeys.remove(key) != nil else { return }
+        }
+        do { try client.send(.button(RemoteButton(id: key.rawValue, phase: phase))) }
+        catch { fail(.connection) }
+    }
+    private func cancelEditingKeys() {
+        for key in Array(pressedEditingKeys) { sendEditingKey(key, phase: .cancel) }
     }
     public func sendTest() { sendButton("connection-test") }
     private func sendButton(_ id: String) {
