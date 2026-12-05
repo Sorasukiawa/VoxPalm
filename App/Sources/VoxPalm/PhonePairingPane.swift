@@ -94,7 +94,7 @@ private struct PhonePairingContent: View {
                             }
                             Spacer()
                             if model.trackpadClients.contains(device.id) {
-                                Toggle("触控板", isOn: Binding(
+                                Toggle("触控板与编辑键", isOn: Binding(
                                     get: { model.trackpadPeer == device.id },
                                     set: { model.setTrackpad($0, for: device.id) }
                                 )).toggleStyle(.switch)
@@ -105,7 +105,7 @@ private struct PhonePairingContent: View {
                 }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
             }
             Text("收到连接测试：\(model.testCount) 次").font(.callout).monospacedDigit()
-            Hint("手机按住说话会使用手机麦克风，送到这台 Mac 内置转写并按输入目标检查贴字，不自动按回车。要移动鼠标，请为已连接的手机打开「触控板」，并允许掌声使用辅助功能。断开后需重新开启。每次打开掌声，手机连接默认关闭。")
+            Hint("手机按住说话会使用手机麦克风，送到这台 Mac 内置转写并按输入目标检查贴字，不自动按回车。要移动鼠标或使用撤销、复制、粘贴、退格和回车，请为该手机打开「触控板与编辑键」，并允许掌声使用辅助功能。断开后需重新开启。每次打开掌声，手机连接默认关闭。")
         }
         .onDisappear { model.cancelPairing() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { _ in model.cancelPairing() }

@@ -3,30 +3,7 @@ import SwiftUI
 import UIKit
 import VoxPalmLink
 
-struct MobileTrackpad: View {
-    let send: (TrackpadInput) -> Void
-    let close: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
-                TrackpadSurface(send: send)
-                    .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 22))
-                    .overlay(alignment: .center) {
-                        Image(systemName: "hand.draw").font(.largeTitle).foregroundStyle(.tertiary)
-                            .allowsHitTesting(false).accessibilityHidden(true)
-                    }
-                Text("单指移动光标，轻点点击，双指滚动。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            .padding()
-            .navigationTitle("触控板").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成", action: close) } }
-        }
-    }
-}
-
-private struct TrackpadSurface: UIViewRepresentable {
+struct TrackpadSurface: UIViewRepresentable {
     let send: (TrackpadInput) -> Void
     func makeUIView(context: Context) -> Surface {
         let surface = Surface()
@@ -40,7 +17,7 @@ private struct TrackpadSurface: UIViewRepresentable {
     static func dismantleUIView(_ surface: Surface, coordinator: ()) { surface.send = nil }
 }
 
-private final class Surface: UIView {
+final class Surface: UIView {
     var send: ((TrackpadInput) -> Void)?
     private var contacts: Set<UITouch> = []
     private var gesture = TrackpadGesture()

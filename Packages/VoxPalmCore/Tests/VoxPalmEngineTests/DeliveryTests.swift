@@ -233,3 +233,13 @@ private let password = FieldFacts(role: "AXTextField", subrole: "AXSecureTextFie
     #expect(original.confirmingForeground(10).field == textArea)
     #expect(original.confirmingForeground(nil).pid == 10)
 }
+
+@Test func 发键前最后重读拒绝同应用切框和读取时切换应用() {
+    let first = NSObject(), second = NSObject()
+    let captured = TextTarget(pid: 42, appName: nil, field: textArea, element: first)
+    #expect(captured.isStillFocused(frontmost: { 42 }, focus: { first }))
+    #expect(!captured.isStillFocused(frontmost: { 42 }, focus: { second }))
+    #expect(!captured.isStillFocused(frontmost: { 42 }, focus: { nil }))
+    var pid: Int32 = 42
+    #expect(!captured.isStillFocused(frontmost: { pid }, focus: { pid = 43; return first }))
+}

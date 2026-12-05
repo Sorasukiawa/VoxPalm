@@ -100,6 +100,10 @@ final class AppModel {
                 return !self.isPaused && !self.isPreview && !self.firmwareUpdates.isInstalling && KeyPoster.canPost
             }
             host.onTrackpadInput = PhoneTrackpad.post
+            host.prepareEditingKey = { [weak self] key in
+                guard self?.voice.canStartVoice == true, let post = PhoneEditingKeys.prepare(key) else { return nil }
+                return { [weak self] in self?.voice.canStartVoice == true && post() }
+            }
             suspendPhoneTrackpad = { [weak host] in host?.suspendTrackpad() }
             phoneVoice = coordinator
             host.onAudioMessage = { [weak coordinator] peer, value in coordinator?.receive(value, from: peer) }

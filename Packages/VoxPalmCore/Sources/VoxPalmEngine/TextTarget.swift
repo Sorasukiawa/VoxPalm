@@ -208,6 +208,23 @@ public struct TextTarget {
         return CFEqual(element, otherElement)
     }
 
+    /// 属性读取可能跨越一次同窗口切框。发键前只重读焦点身份，不再取正文。
+    @MainActor public func isStillFocused() -> Bool {
+        isStillFocused(frontmost: { NSWorkspace.shared.frontmostApplication?.processIdentifier }) {
+            if pid == ProcessInfo.processInfo.processIdentifier { return Self.ownFocus(readText: false).0 }
+            let root = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(root, 0.15)
+            var current: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(root, kAXFocusedUIElementAttribute as CFString, &current) == .success else { return nil }
+            return current
+        }
+    }
+
+    func isStillFocused(frontmost: () -> Int32?, focus: () -> AnyObject?) -> Bool {
+        guard let element, frontmost() == pid, let current = focus(), CFEqual(current, element) else { return false }
+        return frontmost() == pid
+    }
+
     /// 读取中换了 App：丢弃旧输入框，但保留原 PID，下一步仍能判断目标变化。
     func confirmingForeground(_ currentPID: Int32?) -> TextTarget {
         guard currentPID != pid else { return self }
@@ -279,13 +296,14 @@ public struct TextTarget {
         }
         var settable = DarwinBoolean(false)
         let settableStatus = AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable)
-        return FieldFacts(
+        var field = FieldFacts(
             role: attribute(kAXRoleAttribute) as? String,
             subrole: attribute(kAXSubroleAttribute) as? String,
             valueSettable: settableStatus == .success && settable.boolValue,
-            protected: (attribute("AXProtectedContent") as? NSNumber)?.boolValue ?? false,
-            text: readText ? attribute(kAXValueAttribute) as? String : nil
+            protected: (attribute("AXProtectedContent") as? NSNumber)?.boolValue ?? false
         )
+        if readText && DeliveryRule.kind(field) == .editable { field.text = attribute(kAXValueAttribute) as? String }
+        return field
     }
 
     /// 焦点停在一块区域上、不在输入框里（聊天 App 点了对话区以后常这样：焦点在对话区，输入框在它里面，打字时 App 才把光标挪回输入框）：
