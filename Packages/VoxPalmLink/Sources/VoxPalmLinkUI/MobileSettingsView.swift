@@ -26,10 +26,12 @@ import VoxPalmLinkNetwork
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                if !model.devices.isEmpty { deviceSection }
-                addSection
-                if model.busy || status != nil { feedback(id: "settings.status") }
-                Section("语音与帮助") {
+                Section {
+                    deviceRows
+                    pairingRows
+                    feedbackRows(id: "settings.status")
+                }
+                Section {
                     microphoneRow
                     NavigationLink(value: Page.help) { Label("连接帮助", systemImage: "questionmark.circle") }
                 }
@@ -59,33 +61,33 @@ import VoxPalmLinkNetwork
         }
     }
 
-    private var deviceSection: some View {
+    private var deviceRows: some View {
         let rows = Array(model.devices.enumerated())
         let ordered = rows.filter { $0.element.id == model.connectedID } + rows.filter { $0.element.id != model.connectedID }
-        return Section("我的 Mac") {
-            ForEach(ordered, id: \.element.id) { index, device in
-                let selected = device.id == model.connectedID
-                NavigationLink(value: Page.device(device.id)) {
-                    HStack(spacing: 12) {
-                        Image(systemName: "laptopcomputer").frame(width: 26)
+        return ForEach(ordered, id: \.element.id) { index, device in
+            let selected = device.id == model.connectedID
+            NavigationLink(value: Page.device(device.id)) {
+                HStack(spacing: 12) {
+                    Label {
                         Text("Mac \(index + 1)").fontWeight(selected ? .semibold : .regular)
-                        Spacer()
-                        if selected {
-                            Label("已连接", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.subheadline)
-                        } else {
-                            Text(device.state == .paired ? "未连接" : "待清理").font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }.padding(.vertical, selected ? 5 : 1)
-                }
-                .accessibilityLabel("Mac \(index + 1)，" + (selected ? "已连接" : (device.state == .paired ? "未连接" : "待清理")))
-                .accessibilityIdentifier("settings.device.\(index + 1)")
-                .listRowBackground(selected ? RemoteGlass(shape: RoundedRectangle(cornerRadius: 16)) : nil)
+                    } icon: {
+                        Image(systemName: "laptopcomputer")
+                    }
+                    Spacer()
+                    if selected {
+                        Text("已连接").foregroundStyle(.green).font(.subheadline)
+                    } else {
+                        Text(device.state == .paired ? "未连接" : "待清理").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }.padding(.vertical, selected ? 5 : 1)
             }
+            .accessibilityLabel("Mac \(index + 1)，" + (selected ? "已连接" : (device.state == .paired ? "未连接" : "待清理")))
+            .accessibilityIdentifier("settings.device.\(index + 1)")
         }
     }
 
-    private var addSection: some View {
-        Section("添加 Mac") {
+    private var pairingRows: some View {
+        Group {
             Button(action: scan) {
                 Label {
                     Text("扫码配对新 Mac").fontWeight(model.devices.isEmpty ? .semibold : .regular)
@@ -100,16 +102,14 @@ import VoxPalmLinkNetwork
         }.disabled(model.busy || voice.active)
     }
 
-    private func feedback(id: String) -> some View {
-        Section {
-            if let status {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    if model.busy { ProgressView().controlSize(.small) }
-                    Text(status).font(.callout).foregroundStyle(.secondary).accessibilityIdentifier(id)
-                }
+    @ViewBuilder private func feedbackRows(id: String) -> some View {
+        if let status {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                if model.busy { ProgressView().controlSize(.small) }
+                Text(status).font(.callout).foregroundStyle(.secondary).accessibilityIdentifier(id)
             }
-            if model.busy { Button("取消连接或配对", action: disconnect) }
         }
+        if model.busy { Button("取消连接或配对", action: disconnect) }
     }
 
     private var microphoneDenied: Bool {
@@ -151,7 +151,9 @@ import VoxPalmLinkNetwork
                         Button("连接") { connect(id) }.disabled(model.busy)
                     } else { Text("上次配对未完成或移除未完成，可以重新清理。").font(.footnote).foregroundStyle(.secondary) }
                 }
-                if statusPeer == id && (model.busy || status != nil) { feedback(id: "settings.detail.status") }
+                if statusPeer == id && (model.busy || status != nil) {
+                    Section { feedbackRows(id: "settings.detail.status") }
+                }
                 Section {
                     Button(device.state == .paired ? "移除配对" : "重试清理", role: .destructive) {
                         remove(id)
