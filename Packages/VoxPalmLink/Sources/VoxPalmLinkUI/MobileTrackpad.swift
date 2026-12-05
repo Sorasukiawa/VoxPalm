@@ -10,6 +10,7 @@ struct TrackpadSurface: UIViewRepresentable {
         surface.isMultipleTouchEnabled = true
         surface.isAccessibilityElement = true
         surface.accessibilityLabel = "Mac 触控板"
+        surface.accessibilityHint = "单指移动，轻点点击，双指滚动。"
         surface.accessibilityTraits = .allowsDirectInteraction
         return surface
     }

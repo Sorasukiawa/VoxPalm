@@ -151,9 +151,28 @@ private final class GateProbe: @unchecked Sendable {
 
 @Test func 圆形说话键只接受可见圆内的触点() {
     let bounds = CGRect(x: 0, y: 0, width: 88, height: 88)
-    #expect(HoldButtonBounds.contains(CGPoint(x: 44, y: 44), in: bounds))
-    #expect(HoldButtonBounds.contains(CGPoint(x: 88, y: 44), in: bounds))
-    #expect(!HoldButtonBounds.contains(CGPoint(x: 82, y: 82), in: bounds))
-    #expect(!HoldButtonBounds.contains(CGPoint(x: 5, y: 5), in: bounds))
-    #expect(!HoldButtonBounds.contains(.zero, in: .zero))
+    #expect(RoundKeyBounds.contains(CGPoint(x: 44, y: 44), in: bounds))
+    #expect(RoundKeyBounds.contains(CGPoint(x: 88, y: 44), in: bounds))
+    #expect(!RoundKeyBounds.contains(CGPoint(x: 82, y: 82), in: bounds))
+    #expect(!RoundKeyBounds.contains(CGPoint(x: 5, y: 5), in: bounds))
+    #expect(!RoundKeyBounds.contains(.zero, in: .zero))
+}
+
+@Test func 圆键滑出或失效后不会在松手时触发编辑() {
+    var press = RoundKeyPress()
+    let phases: [ButtonPhase] = [.down, .down, .cancel, .up, .cancel, .down, .up, .up]
+    let accepted = phases.map { press.accepts($0) }
+    #expect(accepted == [true, false, true, false, false, true, true, false])
+}
+
+@Test func 辅助功能单次激活编辑键而分两次激活说话键() {
+    var press = RoundKeyPress()
+    #expect(press.accessibilityPhases(hold: false) == [.down, .up])
+    #expect(press.accessibilityPhases(hold: true) == [.down])
+    let down = press.accepts(.down)
+    #expect(down)
+    #expect(press.accessibilityPhases(hold: false).isEmpty)
+    #expect(press.accessibilityPhases(hold: true) == [.up])
+    let up = press.accepts(.up)
+    #expect(up)
 }
