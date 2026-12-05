@@ -14,6 +14,6 @@ VOXPALM_CONFIG=/tmp/voxpalm-shots/config.json build/VoxPalm.app/Contents/MacOS/V
 | `settings-voice-*.png` | `live-settings-voice-*.png` | 缩到 1440 像素宽 |
 | `panel-*.png` | `live-panel-*.png` | 原样 |
 
-`mobile-remote.png` 来自 iPhone 17e 模拟器的已连接首页。使用临时配对与回环接收端，显示通用设备名 Mac 1。重新截取前启用测试手机的触控板与麦克风权限，保持语音空闲，在竖屏截全屏并缩至 640 像素宽。
+`mobile-remote-offline.png` 和 `mobile-remote.png` 是 iPhone 17e 模拟器的未连接和已连接首页。用临时配对和测试接收端在两种状态下竖屏截图，保持语音空闲。已连接截图使用通用设备名 Mac 1，并开启测试手机的触控板与麦克风权限。两图均缩至 640 像素宽。
 
 缩图可以用 `sips --resampleWidth 1440 <原图> --out <新图>`。界面大改后重新截一遍，文件名不变，几种语言的 README 都不用改。截图只用不带厂商品牌的设备（比如系统媒体键），免得让人误以为某款设备已经支持。

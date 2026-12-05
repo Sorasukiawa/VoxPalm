@@ -13,6 +13,7 @@ struct EditingKeyControl: UIViewRepresentable {
     func updateUIView(_ view: KeySurface, context: Context) {
         view.send = send
         if !enabled { view.cancelPress() }
+        view.accessibilityTraits = enabled ? .button : [.button, .notEnabled]
         view.isEnabled = enabled
         view.accessibilityIdentifier = key.rawValue
         view.accessibilityLabel = title
