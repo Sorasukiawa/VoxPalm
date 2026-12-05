@@ -35,7 +35,7 @@ enum UIPreview {
             }
             let resolved = AppModel.ResolvedDiagram(diagram: diagram, buttons: buttons, isFixed: false, reportsRelease: diagram.reportsRelease)
             var keyMap = KeyMap()
-            for binding in AIPreset.bindings(for: resolved) { keyMap.set(binding) }
+            for binding in AIProgrammingPreset.bindings(for: resolved) { keyMap.set(binding) }
             let callouts = DiagramCallout.make(diagram: diagram, buttons: buttons, keyMap: keyMap,
                                                reportsRelease: resolved.reportsRelease, learning: nil)
             let selected = diagram.spots.first { ["down", "next", "record"].contains($0.id) }?.id

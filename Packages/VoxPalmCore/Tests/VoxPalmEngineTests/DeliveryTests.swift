@@ -1,4 +1,5 @@
 import Testing
+import AppKit
 import ApplicationServices
 @testable import VoxPalmEngine
 
@@ -6,6 +7,45 @@ import ApplicationServices
 
 private let textArea = FieldFacts(role: "AXTextArea", valueSettable: true, text: "你好")
 private let password = FieldFacts(role: "AXTextField", subrole: "AXSecureTextField", valueSettable: true)
+
+@Test @MainActor func 连续粘贴两段后还原最初的多格式内容() {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let original = NSPasteboardItem()
+    original.setString("原内容", forType: .string)
+    original.setData(Data([1, 2, 3]), forType: .rtf)
+    board.writeObjects([original])
+    let contents = TemporaryPasteboardContents(board)
+    let first = contents.replace(with: "第一句")
+    let field = NSTextView()
+    #expect(field.readSelection(from: board))
+    let second = contents.replace(with: "第二句")
+    contents.restore(change: first)
+    field.setSelectedRange(NSRange(location: field.string.utf16.count, length: 0))
+    #expect(field.readSelection(from: board))
+    #expect(field.string == "第一句第二句")
+    contents.restore(change: second)
+    #expect(board.string(forType: .string) == "原内容")
+    #expect(board.data(forType: .rtf) == Data([1, 2, 3]))
+}
+
+@Test @MainActor func 用户在等待期间复制的内容优先() {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let contents = TemporaryPasteboardContents(board)
+    let first = contents.replace(with: "第一句")
+    board.clearContents()
+    board.setString("用户新复制", forType: .string)
+    let second = contents.replace(with: "第二句")
+    contents.restore(change: first)
+    contents.restore(change: second)
+    #expect(board.string(forType: .string) == "用户新复制")
+    let third = contents.replace(with: "第三句")
+    board.clearContents()
+    board.setString("再次复制", forType: .string)
+    contents.restore(change: third)
+    #expect(board.string(forType: .string) == "再次复制")
+}
 
 @Test func 密码框绝不贴也不按回车() {
     #expect(DeliveryRule.kind(password) == .secure)

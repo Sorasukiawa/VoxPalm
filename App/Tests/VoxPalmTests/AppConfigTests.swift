@@ -63,6 +63,39 @@ struct AppConfigTests {
         #expect(imported.voice.micUID == uid)
     }
 
+    @Test func 导出忽略自选模型路径且不改变本机设置() throws {
+        let url = try temporaryConfig()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        for modelID in ["custom", "small-q5_1"] {
+            var config = AppConfig()
+            config.voice.whisper.modelID = modelID
+            config.voice.whisper.modelPath = "/private-models/personal.bin"
+            try config.sharable().save(to: url)
+            let imported = try AppConfig.load(from: url)
+            #expect(imported.voice.whisper.modelPath == nil)
+            #expect(imported.voice.whisper.modelID == modelID)
+            #expect(config.voice.whisper.modelPath == "/private-models/personal.bin")
+        }
+    }
+
+    @Test func 导出不能覆盖使用中的配置或其别名() throws {
+        let url = try temporaryConfig()
+        let dir = url.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let damaged = Data("broken".utf8)
+        try damaged.write(to: url)
+        let alias = dir.appendingPathComponent("alias.json")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: url)
+        let store = AppConfigStore(url: url)
+        for target in [url, alias] {
+            #expect(throws: (any Error).self) { try store.export(store.initialConfig, to: target) }
+        }
+        #expect(try Data(contentsOf: url) == damaged)
+        let exported = dir.appendingPathComponent("export.json")
+        try store.export(store.initialConfig, to: exported)
+        #expect(try AppConfig.load(from: exported) == store.initialConfig)
+    }
+
     @Test func 导入后同型号的USB麦恰好一支才认回() {
         var config = AppConfig()
         config.voice.micUID = "AppleUSBAudioEngine:Sony Interactive Entertainment:DualSense Edge Wireless Controller:1150000:2"
