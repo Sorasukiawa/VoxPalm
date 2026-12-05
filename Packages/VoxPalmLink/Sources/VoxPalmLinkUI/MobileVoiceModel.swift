@@ -22,6 +22,7 @@ import VoxPalmLinkNetwork
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var microphoneAllowed: Bool
     @Published private(set) var requestingPermission = false
+    static let disconnectedMessage = "连接已断开，本次语音已取消。"
     static let idleMessage = "按住说话，松开后在 Mac 上转写。"
     @Published private(set) var message = MobileVoiceModel.idleMessage
     private let microphone: any MobileAudioSource
@@ -129,7 +130,7 @@ import VoxPalmLinkNetwork
             if ended { connection.disconnect() }
             else { do { try connection.send(.audioCancel(id: old)) } catch { connection.disconnect() } }
         }
-        message = disconnected ? "连接已断开，本次语音已取消。" : "本次已取消。"
+        message = disconnected ? Self.disconnectedMessage : "本次已取消。"
     }
     private func clear() {
         id = nil; phase = .idle; deadline?.cancel(); deadline = nil; microphone.cancel()

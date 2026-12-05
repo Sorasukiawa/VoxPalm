@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 import VoxPalmLink
@@ -146,4 +147,13 @@ private final class GateProbe: @unchecked Sendable {
     f.mic.permissionGranted = false
     f.model.connected()
     #expect(!f.model.microphoneAllowed && f.model.message.contains("系统设置"))
+}
+
+@Test func 圆形说话键只接受可见圆内的触点() {
+    let bounds = CGRect(x: 0, y: 0, width: 88, height: 88)
+    #expect(HoldButtonBounds.contains(CGPoint(x: 44, y: 44), in: bounds))
+    #expect(HoldButtonBounds.contains(CGPoint(x: 88, y: 44), in: bounds))
+    #expect(!HoldButtonBounds.contains(CGPoint(x: 82, y: 82), in: bounds))
+    #expect(!HoldButtonBounds.contains(CGPoint(x: 5, y: 5), in: bounds))
+    #expect(!HoldButtonBounds.contains(.zero, in: .zero))
 }

@@ -11,17 +11,31 @@ tap() {
   axe tap --udid "$id" --label "$1" --wait-timeout 8
 }
 
-tap '连接'
-tap '连接管理，Mac 1'
-tap '发送连接测试'
-tap '断开连接'
-for attempt in {1..20}; do
-  screen="$(axe describe-ui --udid "$id" --minimal-keys)"
-  if jq -e 'any(.. | objects; .AXLabel == "连接" and .enabled == true)' <<< "$screen" >/dev/null; then break; fi
-  sleep 0.25
-done
-jq -e 'any(.. | objects; .AXLabel == "连接" and .enabled == true)' <<< "$screen" >/dev/null
+wait_label() {
+  local label="$1" screen
+  for attempt in {1..30}; do
+    screen="$(axe describe-ui --udid "$id" --minimal-keys)"
+    if jq -e --arg label "$label" 'any(.. | objects; .AXLabel == $label and .enabled != false)' <<< "$screen" >/dev/null; then return 0; fi
+    sleep 0.25
+  done
+  return 1
+}
+
 xcrun simctl terminate "$id" "$app"
 xcrun simctl launch "$id" "$app"
+tap '连接 Mac'
+wait_label 'Mac 1'
+tap '设置'
+tap '发送连接测试'
+tap '断开连接'
+wait_label '重新连接'
+tap '重新连接'
+wait_label 'Mac 1'
+tap '设置'
+tap '断开连接'
+wait_label '重新连接'
+xcrun simctl terminate "$id" "$app"
+xcrun simctl launch "$id" "$app"
+wait_label '连接 Mac'
 jq -e --arg peer "$peer" '.devices | length == 1 and .[0].id == $peer and .[0].state == "paired"' "$records" >/dev/null
-echo '连接、发送测试、断开和重开后，原配对保留。请在测试 Mac 核对计数增加一次。'
+echo '首页连接、发送测试、断开重连和重开后，原配对保留。请在测试 Mac 核对计数增加一次。'
