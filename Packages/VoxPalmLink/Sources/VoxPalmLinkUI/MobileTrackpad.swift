@@ -4,7 +4,11 @@ import UIKit
 import VoxPalmLink
 
 struct TrackpadSurface: UIViewRepresentable {
+    @AppStorage(TrackpadPreferences.pointerKey) private var pointer = TrackpadSpeed.standard
+    @AppStorage(TrackpadPreferences.scrollKey) private var scroll = TrackpadSpeed.standard
+    @AppStorage(TrackpadPreferences.reverseKey) private var reverseScroll = false
     let send: (TrackpadInput) -> Void
+    init(send: @escaping (TrackpadInput) -> Void) { self.send = send }
     func makeUIView(context: Context) -> Surface {
         let surface = Surface()
         surface.isMultipleTouchEnabled = true
@@ -14,12 +18,16 @@ struct TrackpadSurface: UIViewRepresentable {
         surface.accessibilityTraits = .allowsDirectInteraction
         return surface
     }
-    func updateUIView(_ surface: Surface, context: Context) { surface.send = send }
+    func updateUIView(_ surface: Surface, context: Context) {
+        surface.send = send
+        surface.preferences = TrackpadPreferences(pointer: pointer, scroll: scroll, reverseScroll: reverseScroll)
+    }
     static func dismantleUIView(_ surface: Surface, coordinator: ()) { surface.send = nil }
 }
 
 final class Surface: UIView {
     var send: ((TrackpadInput) -> Void)?
+    var preferences = TrackpadPreferences()
     private var contacts: Set<UITouch> = []
     private var gesture = TrackpadGesture()
     private let contactLight = CAGradientLayer()
@@ -65,6 +73,7 @@ final class Surface: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if contacts.isEmpty { gesture.preferences = preferences }
         contacts.formUnion(touches)
         let center = touchCenter
         gesture.began(count: contacts.count, center: center, time: event?.timestamp ?? systemUptime)

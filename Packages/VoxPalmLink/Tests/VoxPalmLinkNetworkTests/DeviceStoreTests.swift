@@ -135,7 +135,8 @@ private func temporaryDirectory() throws -> URL {
         #expect(client.connectedID == id && !client.busy)
         #expect(client.devices.filter { $0.state == .paired }.map(\.id) == [id])
     }
-    client.sendTest(); try await eventually { host.testCount == 1 }
+    client.sendTest()
+    try await eventually { host.testCount == 1 && client.connectionTest == .confirmed }
     hostRaw.failRemove = true; host.revoke(id)
     try await eventually { client.connectedID == nil }
     #expect(host.devices.first?.state == .removing)

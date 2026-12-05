@@ -50,7 +50,7 @@ final class AppModel {
     private(set) var micLevel: Float = 0
     /// 这次说话从什么时候开始（按下的瞬间），浮窗和面板的计时用
     private(set) var talkStartedAt: Date?
-    private(set) var lastTranscriptAt: Date?
+    private(set) var latestDelivery: TranscriptRecord?
     /// 说话时的实时预览：这次到目前为止转出来的字（还会变、标点不全；whisper.cpp 没有预览，一直是空的）
     private(set) var liveTranscript = ""
     /// 正在学的键属于哪个流程（引导里学说话键时是 "onboarding"）
@@ -59,14 +59,31 @@ final class AppModel {
     private(set) var recentTranscripts: [TranscriptRecord] = []
     /// 最近一次字贴进去的时间：菜单栏图标两行字刷一下
     private(set) var lastInsertedAt: Date?
-    @ObservationIgnored private var pendingApp: String?
+    @ObservationIgnored private var pendingDestination: TranscriptRecord.Destination = .recentOnly
 
     struct TranscriptRecord: Identifiable, Equatable {
         let id = UUID()
         let text: String
-        /// 贴到了哪个 App；nil 表示放进了剪贴板
-        let app: String?
+        enum Destination: Equatable {
+            case app(String), clipboard, recentOnly
+        }
+        let destination: Destination
         let at: Date
+
+        var destinationName: String {
+            switch destination {
+            case let .app(name): return name
+            case .clipboard: return "剪贴板"
+            case .recentOnly: return "最近出字"
+            }
+        }
+        var deliveryTitle: String {
+            switch destination {
+            case let .app(name): return "已输入 \(text.count) 字 → \(name)"
+            case .clipboard: return "已复制到剪贴板"
+            case .recentOnly: return "可从最近出字拷贝"
+            }
+        }
     }
 
     /// 说话浮窗、菜单栏图标监听这些回调（AppDelegate 接上）
@@ -209,6 +226,7 @@ final class AppModel {
             guard let self else { return }
             self.phoneVoice?.stateChanged(state)
             self.voiceState = state
+            if state == .armed || state == .listening { self.latestDelivery = nil }
             switch state {
             case .armed: self.talkStartedAt = Date(); self.liveTranscript = ""
             case .listening: if self.talkStartedAt == nil { self.talkStartedAt = Date() }
@@ -220,13 +238,14 @@ final class AppModel {
         }
         voice.onOutcome = { [weak self] outcome in
             guard let self else { return }
+            self.pendingDestination = .recentOnly
             self.phoneVoice?.receivedOutcome(outcome)
             switch outcome {
             case let .inserted(_, app):
-                self.pendingApp = app ?? "光标处"
+                self.pendingDestination = .app(app ?? "光标处")
                 self.lastInsertedAt = Date()
             case let .copied(_, reason):
-                self.pendingApp = nil
+                self.pendingDestination = .clipboard
                 log.info("没贴，字放进剪贴板：\(reason.pasteMessage, privacy: .public)")
             default:
                 break
@@ -249,12 +268,17 @@ final class AppModel {
         }
         voice.onTranscript = { [weak self] text in
             guard let self else { return }
-            self.lastTranscript = text
-            self.lastTranscriptAt = Date()
-            self.recentTranscripts.insert(TranscriptRecord(text: text, app: self.pendingApp, at: Date()), at: 0)
-            if self.recentTranscripts.count > 3 { self.recentTranscripts.removeLast(self.recentTranscripts.count - 3) }
+            self.recordTranscript(text, destination: self.pendingDestination, at: Date())
             log.info("出字 \(text.count) 个字")
         }
+    }
+
+    private func recordTranscript(_ text: String, destination: TranscriptRecord.Destination, at: Date) {
+        let record = TranscriptRecord(text: text, destination: destination, at: at)
+        lastTranscript = text
+        latestDelivery = record
+        recentTranscripts.insert(record, at: 0)
+        if recentTranscripts.count > 3 { recentTranscripts.removeLast() }
     }
 
     // MARK: - 设置
@@ -718,10 +742,7 @@ final class AppModel {
     }
 
     func simulate(transcript: String, app: String? = "备忘录", ago: Double = 0) {
-        lastTranscript = transcript
-        lastTranscriptAt = Date()
-        recentTranscripts.insert(TranscriptRecord(text: transcript, app: app, at: Date().addingTimeInterval(-ago)), at: 0)
-        if recentTranscripts.count > 3 { recentTranscripts.removeLast(recentTranscripts.count - 3) }
+        recordTranscript(transcript, destination: app.map(TranscriptRecord.Destination.app) ?? .clipboard, at: Date().addingTimeInterval(-ago))
     }
 
     func simulate(paused: Bool) {

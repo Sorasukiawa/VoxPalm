@@ -1,5 +1,5 @@
 #!/bin/bash
-# 在仅配对了一台测试 Mac 的 iPhone 模拟器上验收。旧版点「连接」会误删本地配对。
+# 在仅配对了一台支持回执的测试 Mac 的 iPhone 模拟器上验收。旧版点「连接」会误删本地配对。
 set -euo pipefail
 id="${1:?需要已启动的测试模拟器 UDID}"
 app=com.sorasukiawa.VoxPalm.Mobile
@@ -35,6 +35,7 @@ tap '取消'
 wait_label 'Mac 1，已连接'
 tap 'Mac 1，已连接'
 tap '测试连接'
+wait_label 'Mac 已确认收到测试。'
 tap '断开连接'
 tap '完成'
 wait_label '重新连接'

@@ -1,6 +1,7 @@
 import Foundation
 
 public enum LinkLimits {
+    public static let maximumPointerDelta: Double = 4096
     public static let protocolVersion: UInt16 = 1
     public static let maximumFrameBytes = 65_536
     public static let maximumReadBytes = 16_384
@@ -75,7 +76,7 @@ public enum LinkMessage: Sendable, Equatable {
                 throw LinkError.invalidPayload
             }
         case let .pointer(.move(x, y)), let .pointer(.scroll(x, y)):
-            guard x.isFinite, y.isFinite, abs(x) <= 4096, abs(y) <= 4096 else { throw LinkError.invalidPayload }
+            guard x.isFinite, y.isFinite, abs(x) <= LinkLimits.maximumPointerDelta, abs(y) <= LinkLimits.maximumPointerDelta else { throw LinkError.invalidPayload }
         case .pointer(.button): break
         case let .audioStart(_, format): try format.validate()
         case let .audioChunk(_, _, pcm):

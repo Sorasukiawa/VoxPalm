@@ -13,24 +13,7 @@ import VoxPalmLink
         case .backspace: return KeyCombo(keyCode: UInt16(kVK_Delete), display: "⌫")
         case .enter: return .returnKey
         }
-        guard let source = layout ?? TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
-              let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
-        let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue()
-        guard let bytes = CFDataGetBytePtr(data) else { return nil }
-        // Command 在部分布局下会切回另一组键位，必须带上修饰键查询。
-        return bytes.withMemoryRebound(to: UCKeyboardLayout.self, capacity: 1) { keyboard in
-            for code: UInt16 in 0..<128 {
-                var dead: UInt32 = 0, length = 0
-                var chars = [UniChar](repeating: 0, count: 4)
-                let status = UCKeyTranslate(keyboard, code, UInt16(kUCKeyActionDown), UInt32(cmdKey >> 8),
-                                            UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysMask),
-                                            &dead, chars.count, &length, &chars)
-                if status == noErr, length == 1, String(decoding: chars.prefix(length), as: UTF16.self).lowercased() == letter {
-                    return KeyCombo(keyCode: code, modifiers: CGEventFlags.maskCommand.rawValue, display: "⌘" + letter.uppercased())
-                }
-            }
-            return nil
-        }
+        return KeyCombo.command(letter, layout: layout)
     }
 
     static func allows(_ key: RemoteEditingKey, field: FieldFacts?, trusted: Bool) -> Bool {

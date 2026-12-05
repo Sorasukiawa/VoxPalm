@@ -641,6 +641,8 @@ public final class VoiceSession: VoiceActionHandler {
                         guard self.generation == generation, !Task.isCancelled else { return }
                         let (result, pasted) = self.dependencies.insertText(text, settings.textMethod, target)
                         switch result {
+                        case .undelivered:
+                            self.onOutcome?(.failed("未能完成文字输入，可从掌声「最近出字」拷贝。"))
                         case let .copied(block):
                             // 贴不进去：字不丢，留在剪贴板里，浮窗告诉用户为什么、怎么补救。诊断日志记下当时的目标（不记字）。
                             self.logger.notice("没贴（\(block.pasteMessage, privacy: .public)）：\(pasted?.diagnostics ?? "没读到前台 App", privacy: .public)")

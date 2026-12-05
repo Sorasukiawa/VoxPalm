@@ -52,3 +52,25 @@ import VoxPalmLink
     gesture.cancel(remaining: 0)
     #expect(!gesture.tracking)
 }
+
+@Test func 指针与滚动倍率独立且保留不足一点的位移() {
+    var pad = TrackpadGesture()
+    pad.preferences = TrackpadPreferences(pointer: .slow, scroll: .fast, reverseScroll: true)
+    pad.began(count: 1, center: .zero, time: 0)
+    #expect(pad.moved(center: CGPoint(x: 5, y: -2)) == .move(x: 2, y: -1))
+    #expect(pad.moved(center: CGPoint(x: 6, y: -2)) == .move(x: 1, y: 0))
+    pad.began(count: 2, center: CGPoint(x: 40, y: 50), time: 0.2)
+    #expect(pad.moved(center: CGPoint(x: 40.25, y: 49.75)) == nil)
+    #expect(pad.moved(center: CGPoint(x: 40.5, y: 49.5)) == .scroll(x: -1, y: 1))
+    #expect(pad.ended(center: CGPoint(x: 40.5, y: 49.5), time: 0.4, remaining: 0, inside: true) == nil)
+}
+
+@Test func 快速移动仍满足协议位移上限并以原始点判断轻点() {
+    var pad = TrackpadGesture()
+    pad.preferences.pointer = .fast
+    pad.began(count: 1, center: .zero, time: 1)
+    #expect(pad.ended(center: CGPoint(x: 3, y: 1), time: 1.1, remaining: 0, inside: true) == .click)
+    pad.began(count: 1, center: .zero, time: 2)
+    #expect(pad.moved(center: CGPoint(x: 8, y: -4)) == .move(x: 16, y: -8))
+    #expect(pad.moved(center: CGPoint(x: 4000, y: -4000)) == .move(x: 4096, y: -4096))
+}

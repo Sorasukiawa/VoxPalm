@@ -359,8 +359,10 @@ public final class ButtonEngine {
         case let .shortcut(combo):
             KeyPoster.post(combo)
         case let .text(text):
-            if case let .copied(block) = TextDelivery.insert(text, method: textMethod, since: nil).result {
-                onMessage?("字放进了剪贴板：\(block.pasteMessage)")
+            switch TextDelivery.insert(text, method: textMethod, since: nil).result {
+            case .inserted: break
+            case let .copied(block): onMessage?("字放进了剪贴板：\(block.pasteMessage)")
+            case .undelivered: onMessage?("未能完成文字输入，请检查键盘布局或剪贴板后重试。")
             }
         case let .mediaKey(key):
             KeyPoster.postMediaKey(key)

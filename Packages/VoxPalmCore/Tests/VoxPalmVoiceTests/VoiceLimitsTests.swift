@@ -74,6 +74,7 @@ private final class LimitInput: ExternalAudioInput {
     let transcriber = LimitTranscriber()
     var outcomes: [VoiceSession.Outcome] = []
     var insertions = 0
+    var delivery: TextDelivery.Result = .inserted(appName: "假窗口")
     var returns = 0
     var session: VoiceSession!
     init(_ limits: VoiceLimits) {
@@ -86,13 +87,29 @@ private final class LimitInput: ExternalAudioInput {
         dependencies.prepareDelivery = { _ in }
         dependencies.insertText = { [weak self] _, _, _ in
             self?.insertions += 1
-            return (.inserted(appName: "假窗口"), nil)
+            return (self?.delivery ?? .undelivered, nil)
         }
         dependencies.sendReturn = { [weak self] _ in self?.returns += 1; return "假回车" }
         session = VoiceSession(settings: settings, dependencies: dependencies, externalInputs: { [input] in [input] })
         session.debugAudioFile = nil; session.debugTranscriptFile = nil
         session.onOutcome = { [weak self] in self?.outcomes.append($0) }
     }
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func 未能投递时仍保留转写且不回车() async throws {
+    let f = LimitFixture(VoiceLimits())
+    f.delivery = .undelivered
+    var retained: String?
+    f.session.onTranscript = { retained = $0 }
+    f.session.voiceBegin(VoiceRequest(sendReturn: true))
+    f.input.feeds[0](audio(0.01))
+    f.session.voiceEnd()
+    f.input.stops[0](.success(()))
+    try await eventually { retained != nil }
+    #expect(retained == "合成测试")
+    #expect(f.outcomes.contains { if case let .failed(message) = $0 { return message.contains("最近出字") }; return false })
+    try await Task.sleep(for: .milliseconds(400))
+    #expect(f.insertions == 1 && f.returns == 0)
 }
 
 // 等待行为完成，不把 CI 的主线程调度耗时当成功能时限。
