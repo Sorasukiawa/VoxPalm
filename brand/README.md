@@ -11,6 +11,7 @@
 | `icon/VoxPalm-icon.svg` | App 图标源文件，1024 画布，已带 macOS 圆角外形和留白 |
 | `icon/VoxPalm-icon-small.svg` | 16、32 像素用的简化版：按钮 + 一根声波 + 两行字，线条更粗，去掉光标 |
 | `icon/layers/background.svg`、`icon/layers/foreground.svg` | 背景层和前景层，不带圆角外形，留给 Icon Composer 做分层图标用 |
+| `icon/Mobile.xcassets` | iPhone 和 iPad 的主屏图标。运行 `swift brand/tools/export_mobile_icon.swift` 从前后景生成 1024 像素不透明方图，圆角由系统裁切 |
 | `icon/VoxPalm.icns` | 直接放进 App 的图标文件 |
 | `icon/VoxPalm-icon-1024.png` | 官网、README 用的大图 |
 | `menubar/MenuBarIconTemplate.svg`、`.png`、`@2x.png` | 菜单栏图标，黑色加透明的模板图，系统会自动适配深浅色 |
@@ -55,6 +56,7 @@
 ```bash
 python3 brand/tools/gen_icon_svg.py brand
 swift brand/tools/export_icons.swift brand
+swift brand/tools/export_mobile_icon.swift
 iconutil -c icns brand/icon/VoxPalm.iconset -o brand/icon/VoxPalm.icns
 swift brand/tools/make_wordmark.swift brand
 swift brand/tools/make_covers.swift brand
