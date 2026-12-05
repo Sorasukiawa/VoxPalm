@@ -71,7 +71,7 @@ Whether a device's buttons can be read by the Mac is tested on each device; we n
 | DualSense (DS5) | USB/Bluetooth button support implemented; hardware verification pending | Open source |
 | DualSense Edge (DSE) | All 23 buttons, eight D-pad directions and neutral tested over USB/Bluetooth; independent back buttons in the default profile. R1 with the built-in controller mic over USB, Chinese transcription, chat-input pasting, cancellation when unplugged while talking, and recovery after reconnecting to the same USB port tested. Bluetooth can use the Mac mic; wireless controller audio remains experimental. Bluetooth disconnect cancellation and long-term stability still need verification | Open source |
 | Presenters, foot pedals and other generic button devices | Planned | Open source |
-| iPhone / iPad / Apple Watch (VoxPalm mobile: trackpad + hold to talk) | Planned | Open source |
+| iPhone / iPad | The source supports QR or manual pairing, a connection test, and hold-to-talk with local transcription on the Mac. Physical-device validation and a mobile release are pending. Trackpad and Apple Watch support are planned. | Open source |
 
 Public Beta 4 (`v0.1.0-beta.4`) includes these button integrations and USB controller input selection. Select the USB controller mic separately under Recording device (收音设备); unplugging it will not silently switch recording to the Mac mic. Audio from the controller's own Bluetooth mic is not included in the download. DS5 and Siri Remote still require hardware verification. See [remote and controller support](docs/设备兼容/遥控器与手柄.md) (Simplified Chinese) for scope, setup and hardware checks.
 
@@ -92,11 +92,10 @@ open build/VoxPalm.app
 
 On first launch a short setup guide walks you through granting three permissions (Input Monitoring, Accessibility and Microphone), choosing your control and audio devices, and pressing a button on your device to make it the talk button, then trying it out.
 
-To run the tests for the core library and the device probe:
+From the repository root, run the full check to test the link, core library, probe, and Mac app, and build the iOS app for the simulator:
 
 ```bash
-swift test --package-path Packages/VoxPalmCore
-swift test --package-path tools/probe
+bash scripts/check.sh
 ```
 
 Passing tests only cover the cases in the code; device compatibility is defined by the per-device test records in the table above. More details and the code layout are in [App/README.md](App/README.md) (Chinese).

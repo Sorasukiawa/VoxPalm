@@ -83,6 +83,7 @@ public extension SecureLinkError {
     private func clearInvitation() { pairing = nil; code = nil; expiresAt = nil; pairingPort = nil }
     public func cancelPairing() {
         let old = pairing; clearInvitation(); old?.cancel(); devices = store.devices
+        if old != nil { message = "本次配对已取消。需要连接新手机时，可重新生成配对码。" }
     }
     private func rollback(_ id: UUID) {
         do { try store.remove(id: id) } catch { /* 目录保留待清理记录，用户可重试。 */ }

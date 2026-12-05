@@ -126,7 +126,7 @@ final class AppModel {
         engine.voice = voice
         store.onSaveResult = { [weak self] problem in
             self?.configProblem = problem
-            if let problem { log.error("保存设置失败：\(problem, privacy: .public)") }
+            if problem != nil { log.error("保存设置失败，详情见设置页") }
         }
         wireCallbacks()
         refreshDevices()
@@ -167,7 +167,7 @@ final class AppModel {
         }
         engine.onMessage = { [weak self] text in
             self?.message = text
-            log.info("动作 \(text, privacy: .public)")
+            log.info("动作反馈：\(text, privacy: .private)")
         }
         engine.onButtonEvent = { [weak self] event in
             self?.highlight(event)
@@ -190,7 +190,8 @@ final class AppModel {
             }
             guard let name, action != nil || event.deviceID != SystemKeysControlSource.keyboardDeviceID else { return }
             self?.lastGesture = "\(event.label) \(name)" + (action.map { " → \($0.title)" } ?? "（没有映射）")
-            log.info("手势 \(event.button.rawValue, privacy: .public) \(name, privacy: .public) → \(action?.title ?? "无", privacy: .public)")
+            // 动作标题可能含有用户配置的文字片段，只在界面展示。
+            log.info("手势 \(event.button.rawValue, privacy: .public) \(name, privacy: .public)，有映射：\(action != nil)")
             self?.flashKey(event, gesture: gesture, action: action)
         }
         voice.onStateChange = { [weak self] state in
@@ -233,7 +234,7 @@ final class AppModel {
         }
         voice.onMessage = { [weak self] text in
             self?.message = text
-            log.info("语音 \(text, privacy: .public)")
+            log.info("语音反馈：\(text, privacy: .private)")
         }
         voice.onTranscript = { [weak self] text in
             guard let self else { return }
@@ -286,7 +287,7 @@ final class AppModel {
 
     /// 导出的文件不含设备身份，见 `AppConfig.sharable`
     func exportConfig(to url: URL) throws {
-        try config.sharable().save(to: url)
+        try configStore.export(config, to: url)
     }
 
     func importConfig(from url: URL) throws {
@@ -732,15 +733,6 @@ final class AppModel {
 
     var missingPermissions: [Permission] {
         Permission.allCases.filter { permissions[$0] != true && ($0 != .microphone || config.voice.mode == .builtIn) }
-    }
-
-    // MARK: - 调试
-
-    /// 不按键直接试一次转写（菜单里的「试一下」）：开始 3 秒后结束。
-    func tryVoice() {
-        guard !isPreview, !firmwareUpdates.isInstalling else { return }
-        voice.voiceBegin(VoiceRequest())
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.voice.voiceEnd() }
     }
 
     /// 面板上「按住试一下」：按下开麦，松手出字（不管说话键是哪个）。

@@ -585,6 +585,7 @@ private struct OtherKeysStep: View {
     @State private var queue: [String] = []
     @State private var current: String?
     @State private var mappedCount = 0
+    @State private var pendingBinding = PendingPresetBinding()
 
     enum Mode { case ai, talkOnly }
 
@@ -600,9 +601,9 @@ private struct OtherKeysStep: View {
                         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5))
                     VStack(alignment: .leading, spacing: 8) {
                         presetButton(.ai, title: "AI 编程", detail: aiDescription(resolved), symbol: "sparkle", color: .tilePurple,
-                                     enabled: !aiSpots(resolved).isEmpty) { startAI(device: device) }
+                                     enabled: !AIProgrammingPreset.spotsToLearn(for: resolved).isEmpty) { startAI(device: device) }
                         presetButton(.talkOnly, title: "先只用说话键", detail: "其余的键照常控制别的 App", symbol: "mic.fill", color: .tileGray, enabled: true) {
-                            model.cancelLearning()
+                            cancelStep()
                             withAnimation(Motion.pick(Motion.bounce)) { mode = .talkOnly; current = nil; queue = [] }
                         }
                         sequence(resolved)
@@ -610,9 +611,10 @@ private struct OtherKeysStep: View {
                     }
                 }
                 .staggerIn(1)
-                .onDisappear { model.cancelLearning() }
             }
         }
+        .onChange(of: model.activeDevice?.id) { _, _ in resetSequence() }
+        .onDisappear { resetSequence() }
     }
 
     private func diagram(_ resolved: AppModel.ResolvedDiagram) -> some View {
@@ -688,19 +690,8 @@ private struct OtherKeysStep: View {
         }
     }
 
-    /// 预设里这台设备有的键（说话键自己的长按已经设好，不再排进来）
-    private func aiSpots(_ resolved: AppModel.ResolvedDiagram) -> [String] {
-        var spots: [String] = []
-        for item in AIPreset.items where resolved.diagram.spots.contains(where: { $0.id == item.spot }) && !spots.contains(item.spot) {
-            if resolved.diagram.id != DeviceDiagram.footPedal.id && ["left", "right"].contains(item.spot) { continue }
-            if AIPreset.items.filter({ $0.spot == item.spot }).allSatisfy({ !resolved.allows($0.gesture) }) { continue }
-            spots.append(item.spot)
-        }
-        return spots
-    }
-
     private func aiDescription(_ resolved: AppModel.ResolvedDiagram) -> String {
-        let spots = aiSpots(resolved)
+        let spots = AIProgrammingPreset.spotsToLearn(for: resolved)
         guard !spots.isEmpty else { return "这台设备键太少，用说话键就够了" }
         let names = spots.prefix(4).compactMap { id in resolved.diagram.spots.first { $0.id == id }?.name }
         return "给 Claude Code / Codex 用：切对话、发送、打开 App。会用到 " + names.joined(separator: "、") + (spots.count > 4 ? " 等" : "")
@@ -711,14 +702,14 @@ private struct OtherKeysStep: View {
         withAnimation(Motion.pick(Motion.bounce)) {
             mode = .ai
             mappedCount = 0
-            queue = aiSpots(resolved)
+            queue = AIProgrammingPreset.spotsToLearn(for: resolved)
         }
         advance(resolved)
     }
 
     /// 下一个键：键值已知就直接设上（隔一会儿，看得见引线一条条出来），不知道就点亮等用户按。
     private func advance(_ resolved: AppModel.ResolvedDiagram) {
-        model.cancelLearning()
+        cancelStep()
         guard let device = model.activeDevice else { return }
         guard !queue.isEmpty else {
             withAnimation(Motion.pick(Motion.bounce)) { current = nil }
@@ -727,15 +718,16 @@ private struct OtherKeysStep: View {
         let spot = queue.removeFirst()
         withAnimation(Motion.pick(Motion.bounce)) { current = spot }
         if resolved.buttons[spot] != nil {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { apply(spot: spot, device: device) }
+            pendingBinding.schedule { apply(spot: spot, device: device) }
         } else {
             model.startLearning(spot: spot, purpose: "onboarding") { _ in apply(spot: spot, device: device) }
         }
     }
 
     private func apply(spot: String, device: ControlDevice) {
+        guard mode == .ai, current == spot, model.activeDevice?.id == device.id else { return }
         let resolved = model.diagram(for: device)
-        let bindings = AIPreset.bindings(for: resolved).filter { binding in
+        let bindings = AIProgrammingPreset.bindings(for: resolved).filter { binding in
             resolved.buttons[spot] == binding.button && !(binding.gesture == .long && binding.action == .pushToTalk && model.talkKey?.button == binding.button)
         }
         withAnimation(Motion.pick(Motion.smooth)) {
@@ -743,5 +735,15 @@ private struct OtherKeysStep: View {
             mappedCount += 1
         }
         advance(resolved)
+    }
+
+    private func cancelStep() {
+        pendingBinding.cancel()
+        model.cancelLearning()
+    }
+
+    private func resetSequence() {
+        cancelStep()
+        mode = nil; current = nil; queue = []; mappedCount = 0
     }
 }

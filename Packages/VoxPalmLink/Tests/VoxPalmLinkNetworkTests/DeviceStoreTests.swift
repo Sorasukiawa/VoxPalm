@@ -135,10 +135,16 @@ private func temporaryDirectory() throws -> URL {
     let dir = try temporaryDirectory(); defer { try? FileManager.default.removeItem(at: dir) }
     let store = try LinkDeviceStore(url: dir.appendingPathComponent("host.json"), credentials: FaultCredentials())
     let host = HostPairingModel(store: store, loopbackOnly: true)
-    host.setEnabled(true); host.beginPairing(); host.cancelPairing()
+    host.setEnabled(true); host.beginPairing()
+    host.cancelPairing() // 监听尚未就绪，迟到的回调也必须作废。
     host.setEnabled(false)
     try await Task.sleep(for: .milliseconds(100))
     #expect(host.code == nil); #expect(host.pairingPort == nil); #expect(!host.enabled)
+    host.setEnabled(true); host.beginPairing()
+    try await eventually { host.code != nil }
+    host.cancelPairing()
+    #expect(host.code == nil && host.pairingPort == nil && host.message.contains("已取消"))
+    host.setEnabled(false)
     let client = ClientPairingModel(store: store)
     client.pair(code: "invalid")
     #expect(!client.busy); #expect(client.connectedID == nil); #expect(client.devices.isEmpty)

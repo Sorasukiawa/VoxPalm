@@ -24,24 +24,14 @@ public enum TextInserter {
     }
 
     @MainActor
+    private static let clipboard = TemporaryPasteboardContents(.general)
+
+    @MainActor
     private static func paste(_ text: String) {
-        let pasteboard = NSPasteboard.general
-        let saved = pasteboard.pasteboardItems?.map { item -> NSPasteboardItem in
-            let copy = NSPasteboardItem()
-            for type in item.types {
-                if let data = item.data(forType: type) { copy.setData(data, forType: type) }
-            }
-            return copy
-        } ?? []
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-        let ourChange = pasteboard.changeCount
+        let change = clipboard.replace(with: text)
         KeyPoster.post(KeyCombo(keyCode: 9, modifiers: CGEventFlags.maskCommand.rawValue, display: "⌘V"))
-        // 等前台 App 读完再还原；期间用户自己又复制了别的东西就不还原。
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            guard pasteboard.changeCount == ourChange else { return }
-            pasteboard.clearContents()
-            if !saved.isEmpty { pasteboard.writeObjects(saved) }
+            clipboard.restore(change: change)
         }
     }
 
@@ -71,5 +61,40 @@ public enum TextInserter {
             index = end
         }
         return chunks
+    }
+}
+
+/// 两次粘贴可能共用一个等待还原的时间段。只有剪贴板换了主人，才重新记下要还原的内容。
+@MainActor
+final class TemporaryPasteboardContents {
+    private let board: NSPasteboard
+    private var pendingChange: Int?
+    private var saved: [NSPasteboardItem] = []
+
+    init(_ board: NSPasteboard) { self.board = board }
+
+    func replace(with text: String) -> Int {
+        if pendingChange != board.changeCount {
+            saved = board.pasteboardItems?.map { item in
+                let copy = NSPasteboardItem()
+                for type in item.types {
+                    if let data = item.data(forType: type) { copy.setData(data, forType: type) }
+                }
+                return copy
+            } ?? []
+        }
+        board.prepareForNewContents(with: .currentHostOnly)
+        board.setString(text, forType: .string)
+        let change = board.changeCount
+        pendingChange = change
+        return change
+    }
+
+    func restore(change: Int) {
+        guard pendingChange == change else { return }
+        defer { pendingChange = nil; saved = [] }
+        guard board.changeCount == change else { return }
+        board.prepareForNewContents(with: .currentHostOnly)
+        if !saved.isEmpty { board.writeObjects(saved) }
     }
 }

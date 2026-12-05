@@ -71,7 +71,7 @@
 | DualSense（DS5） | 已加入 USB/蓝牙按键适配；真机待验证 | 开源 |
 | DualSense Edge（DSE） | USB/蓝牙 23 键、八方向及回中已实测，默认档背键可独立读取；USB 内置麦克风配合 R1，中文转写、聊天框贴字、说话中拔线取消及同接口重连恢复已实测；蓝牙可配合 Mac 麦克风，手柄蓝牙收音仍在实验；蓝牙断线取消及长时稳定性待验收 | 开源 |
 | 翻页笔、脚踏板等通用按键设备 | 计划中 | 开源 |
-| iPhone / iPad / Apple Watch（掌声手机版：触控板 + 按住说话） | 计划中 | 开源 |
+| iPhone / iPad | 源码已接入扫码或长码配对、连接测试、按住说话到 Mac 本地转写。真机待验收，尚未发布手机版；触控板和 Apple Watch 仍在规划中 | 开源 |
 
 公开测试版 4（`v0.1.0-beta.4`）包含上述按键适配和手柄 USB 收音入口；USB 手柄麦在「收音设备」中单独选择，断开后不会自动改用 Mac 麦。手柄自身蓝牙收音不包含在下载包中；DS5 和 Siri Remote 仍待真机验证。范围、使用方法和验收清单见[遥控器与手柄](docs/设备兼容/遥控器与手柄.md)。
 
@@ -92,11 +92,10 @@ open build/VoxPalm.app
 
 第一次打开会有引导：打开「输入监控」「辅助功能」「麦克风」三个权限 → 选控制设备和收音设备 → 按一下设备上的键设成说话键，当场试一句。
 
-核心库和设备探针的测试分别运行：
+在仓库根目录运行完整检查，覆盖通信、核心库、探针、Mac App 测试和 iOS 模拟器编译：
 
 ```bash
-swift test --package-path Packages/VoxPalmCore
-swift test --package-path tools/probe
+bash scripts/check.sh
 ```
 
 测试通过只覆盖代码里的用例；设备兼容性以上面表里逐台实测的记录为准。更多说明和代码结构见 [App/README.md](App/README.md)。

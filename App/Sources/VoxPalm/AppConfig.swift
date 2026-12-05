@@ -102,6 +102,8 @@ struct AppConfig: Codable, Equatable {
     /// 导入后由 `resolveDevicePlaceholders` 按型号认回。
     func sharable() -> AppConfig {
         var copy = self
+        // 模型可能位于用户目录或私人卷上。保留模型选项，自选文件在导入后重新选择。
+        copy.voice.whisper.modelPath = nil
         copy.controlDeviceIDs = []
         for id in controlDeviceIDs.map(Redaction.maskDeviceIdentity) where !copy.controlDeviceIDs.contains(id) {
             copy.controlDeviceIDs.append(id)
@@ -209,6 +211,20 @@ final class AppConfigStore {
         }
     }
 
+    func export(_ config: AppConfig, to destination: URL) throws {
+        let live = url.standardizedFileURL.resolvingSymlinksInPath()
+        let target = destination.standardizedFileURL.resolvingSymlinksInPath()
+        let currentID = try? live.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+        let targetID = try? target.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+        let caseSensitive = try? live.deletingLastPathComponent()
+            .resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames
+        let samePath = caseSensitive == true ? live.path == target.path : live.path.caseInsensitiveCompare(target.path) == .orderedSame
+        guard !samePath, !(currentID?.isEqual(targetID) ?? false) else {
+            throw SaveError.exportOverOriginal
+        }
+        try config.sharable().save(to: destination)
+    }
+
     /// 导入先保存旧设置，再写新设置；写盘失败时不更改运行中的配置，也不丢掉延迟保存内容。
     @discardableResult
     func replace(with imported: AppConfig, previous: AppConfig) throws -> URL {
@@ -236,8 +252,12 @@ final class AppConfigStore {
 
     private enum SaveError: LocalizedError {
         case protectedOriginal(String)
+        case exportOverOriginal
         var errorDescription: String? {
-            switch self { case let .protectedOriginal(message): return message }
+            switch self {
+            case let .protectedOriginal(message): return message
+            case .exportOverOriginal: return "这是掌声正在使用的设置文件，请另外选择导出位置。"
+            }
         }
     }
 }
