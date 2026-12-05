@@ -5,6 +5,7 @@ import VoxPalmLinkNetwork
 @MainActor public struct MobilePairingView: View {
     @ObservedObject private var model: ClientPairingModel
     @Environment(\.scenePhase) private var scenePhase
+    @State private var trackpadOpen = false
     @State private var scanning = false
     @State private var manual = false
     @State private var code = ""
@@ -14,8 +15,36 @@ import VoxPalmLinkNetwork
         _voice = StateObject(wrappedValue: MobileVoiceModel(link: model, microphone: PhoneMicrophone()))
     }
     public var body: some View {
+        ZStack {
+            if trackpadOpen, model.trackpadEnabled == true {
+                MobileTrackpad(send: model.sendTrackpad, close: { trackpadOpen = false })
+            } else { pairingHome }
+        }
+        .onChange(of: model.trackpadEnabled) { if $0 != true { trackpadOpen = false } }
+        .tint(Color(red: 0.9, green: 0.31, blue: 0.28))
+        .onChange(of: scenePhase) { phase in
+            if phase != .active { voice.cancel() } else { voice.refreshPermission() }
+            if phase != .active { model.stop() }
+            if phase == .background { scanning = false; manual = false; code = "" }
+        }
+        .onDisappear { voice.cancel(); model.stop() }
+    }
+
+    private var pairingHome: some View {
         NavigationStack {
             List {
+                if model.connectedID != nil {
+                    Section {
+                        Button { trackpadOpen = true } label: {
+                            Label("打开触控板", systemImage: "rectangle.and.hand.point.up.left")
+                        }
+                        .disabled(model.trackpadEnabled != true || voice.active)
+                    } footer: {
+                        if model.trackpadEnabled != true {
+                            Text(model.trackpadEnabled == nil ? "需要支持触控板的 Mac 版掌声。" : "在 Mac 设置的「手机」页，为这台手机开启触控板。")
+                        }
+                    }
+                }
                 Section("手机收音") {
                     if !voice.microphoneAllowed {
                         Button("启用手机麦克风") { voice.requestPermission() }.disabled(voice.requestingPermission)
@@ -67,7 +96,7 @@ import VoxPalmLinkNetwork
                 }
                 Section {
                     Text("两端需要在同一网络。若连接失败，请在系统设置中允许掌声访问本地网络；Mac 也要打开「接收手机连接」。")
-                    Text("Mac 需选择内置转写。松开后按 Mac 的输入目标检查贴字，不自动按回车。移出按钮、点击取消或离开前台会取消；最长五分钟。触控板尚未接入。")
+                    Text("Mac 需选择内置转写。松开后按 Mac 的输入目标检查贴字，不自动按回车。移出按钮、点击取消或离开前台会取消；最长五分钟。")
                 }.font(.footnote).foregroundStyle(.secondary)
             }
             .navigationTitle("掌声")
@@ -97,13 +126,7 @@ import VoxPalmLinkNetwork
                 }
             }
         }
-        .tint(Color(red: 0.9, green: 0.31, blue: 0.28))
-        .onChange(of: scenePhase) { phase in
-            if phase != .active { voice.cancel() } else { voice.refreshPermission() }
-            if phase != .active { model.stop() }
-            if phase == .background { scanning = false; manual = false; code = "" }
-        }
-        .onDisappear { voice.cancel(); model.stop() }
+
     }
 }
 

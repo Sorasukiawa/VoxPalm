@@ -87,6 +87,7 @@ final class AppModel {
     @ObservationIgnored private let configStore: AppConfigStore
     /// 截图也会实例化 AppModel，但只能读设备清单，不能接管真实按键或开麦。
     @ObservationIgnored private let isPreview = UIPreview.isRendering
+    @ObservationIgnored private var suspendPhoneTrackpad: (() -> Void)?
     @ObservationIgnored private var phoneVoice: PhoneVoiceCoordinator?
     @ObservationIgnored lazy var phoneLink: PhoneLinkStore = {
         let store = PhoneLinkStore(preview: isPreview)
@@ -94,6 +95,12 @@ final class AppModel {
             let coordinator = PhoneVoiceCoordinator(voice: voice, allowed: { [weak self] in
                 guard let self else { return false }; return !self.isPaused && !self.isPreview && !self.firmwareUpdates.isInstalling
             }, feedback: { [weak host] peer, value in host?.sendVoiceFeedback(value, to: peer) })
+            host.canUseTrackpad = { [weak self] in
+                guard let self else { return false }
+                return !self.isPaused && !self.isPreview && !self.firmwareUpdates.isInstalling && KeyPoster.canPost
+            }
+            host.onTrackpadInput = PhoneTrackpad.post
+            suspendPhoneTrackpad = { [weak host] in host?.suspendTrackpad() }
             phoneVoice = coordinator
             host.onAudioMessage = { [weak coordinator] peer, value in coordinator?.receive(value, from: peer) }
             host.onPeerDisconnected = { [weak coordinator] peer in coordinator?.cancel(peer: peer) }
@@ -573,7 +580,7 @@ final class AppModel {
     func setPaused(_ paused: Bool) {
         guard paused || !firmwareUpdates.isInstalling else { return }
         isPaused = paused
-        if paused { phoneVoice?.cancel() }
+        if paused { phoneVoice?.cancel(); suspendPhoneTrackpad?() }
         activateEngine(paused ? [] : config.controlDeviceIDs)
     }
 
@@ -725,6 +732,7 @@ final class AppModel {
         guard current != permissions else { return }
         let gainedInput = current[.inputMonitoring] == true && permissions[.inputMonitoring] == false
         let gainedAccessibility = current[.accessibility] == true && permissions[.accessibility] == false
+        if permissions[.accessibility] == true && current[.accessibility] != true { suspendPhoneTrackpad?() }
         permissions = current
         if gainedInput || gainedAccessibility, !isPaused {
             activateEngine(config.controlDeviceIDs)

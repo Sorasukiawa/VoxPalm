@@ -24,6 +24,11 @@ public extension SecureLinkError {
     @Published public private(set) var message = "开启后，已配对的手机可以连接这台 Mac。"
     @Published public private(set) var states: [UUID: String] = [:]
     @Published public private(set) var testCount = 0
+    @Published public private(set) var trackpadClients: Set<UUID> = []
+    @Published public private(set) var trackpadPeer: UUID?
+    public var canUseTrackpad: () -> Bool = { false }
+    public var onTrackpadInput: ((TrackpadInput) -> Void)?
+    private var tapPending = false
     private let store: LinkDeviceStore
     private let loopbackOnly: Bool
     private var pairing: PairingHost?
@@ -46,6 +51,7 @@ public extension SecureLinkError {
             for device in devices where device.state == .paired { startHost(device.id) }
         } else {
             generation = UUID(); cancelPairing()
+            trackpadClients.removeAll(); trackpadPeer = nil; tapPending = false
             for id in Array(hosts.keys) { onPeerDisconnected?(id) }
             let old = Array(hosts.values); hosts.removeAll(); states.removeAll(); ports.removeAll()
             old.forEach { $0.stop() }; message = "手机连接已关闭。"
@@ -104,10 +110,12 @@ public extension SecureLinkError {
             }
             host.onDisconnected = { [weak self, weak host] in
                 guard let self, let host, self.hosts[id] === host else { return }
+                self.forgetTrackpad(id)
                 self.onPeerDisconnected?(id); self.states[id] = "等待连接"
             }
             host.onUnavailable = { [weak self, weak host] in
                 guard let self, let host, self.hosts[id] === host else { return }
+                self.forgetTrackpad(id)
                 self.onPeerDisconnected?(id)
                 self.hosts.removeValue(forKey: id); self.ports.removeValue(forKey: id)
                 self.states[id] = "连接不可用"; self.message = SecureLinkError.connection.userMessage
@@ -118,6 +126,10 @@ public extension SecureLinkError {
                     self.testCount += 1
                 }
                 switch value {
+                case let .button(button) where button.id == TrackpadStatus.query && button.phase == .up:
+                    self.trackpadClients.insert(id)
+                    host.sendTrackpadStatus(self.trackpadPeer == id)
+                case let .pointer(pointer): self.receivePointer(pointer, from: id)
                 case .audioStart, .audioChunk, .audioEnd, .audioCancel: self.onAudioMessage?(id, value)
                 default: break
                 }
@@ -125,7 +137,55 @@ public extension SecureLinkError {
             host.start()
         } catch { states[id] = "凭据不可用，请撤销后重新配对"; message = SecureLinkError.storage.userMessage }
     }
+    public func setTrackpad(_ enabled: Bool, for peer: UUID) {
+        guard trackpadClients.contains(peer) else { return }
+        if enabled {
+            guard store.stillPaired(peer) else {
+                message = "设备目录已变化，请重开掌声以读取最新配对。"
+                return
+            }
+            guard canUseTrackpad() else {
+                message = "请开启掌声的辅助功能权限，并确认监听已恢复且未在更新固件。"
+                return
+            }
+            if let previous = trackpadPeer, previous != peer {
+                hosts[previous]?.sendTrackpadStatus(false)
+            }
+            trackpadPeer = peer
+            message = "已允许所选手机控制触控板。"
+        } else {
+            guard trackpadPeer == peer else { return }
+            trackpadPeer = nil
+            message = "手机触控板已关闭。"
+        }
+        tapPending = false
+        hosts[peer]?.sendTrackpadStatus(enabled)
+    }
+    public func suspendTrackpad() {
+        if let peer = trackpadPeer { setTrackpad(false, for: peer) }
+    }
+    private func forgetTrackpad(_ peer: UUID) {
+        trackpadClients.remove(peer)
+        if trackpadPeer == peer {
+            trackpadPeer = nil; tapPending = false; message = "手机已断开，触控板已关闭。"
+        }
+    }
+    private func receivePointer(_ pointer: PointerMessage, from peer: UUID) {
+        guard trackpadPeer == peer else { return }
+        guard canUseTrackpad(), store.stillPaired(peer) else { suspendTrackpad(); return }
+        switch pointer {
+        case let .move(x, y):
+            tapPending = false; onTrackpadInput?(.move(x: x, y: y))
+        case let .scroll(x, y):
+            tapPending = false; onTrackpadInput?(.scroll(x: x, y: y))
+        case .button(.primary, .down): tapPending = true
+        case .button(.primary, .up):
+            if tapPending { tapPending = false; onTrackpadInput?(.click) }
+        default: tapPending = false
+        }
+    }
     public func revoke(_ id: UUID) {
+        forgetTrackpad(id)
         onPeerDisconnected?(id)
         let host = hosts.removeValue(forKey: id); host?.stop(); ports.removeValue(forKey: id); states.removeValue(forKey: id)
         do { try store.remove(id: id); message = "已撤销。再次使用需要重新配对。" }
@@ -140,6 +200,8 @@ public extension SecureLinkError {
     @Published public private(set) var message = "在 Mac 的掌声设置中打开「手机」，再扫描二维码。"
     @Published public private(set) var busy = false
     @Published public private(set) var connectedID: UUID?
+    /// nil 包括尚未收到状态及只支持语音的旧版 Mac。
+    @Published public private(set) var trackpadEnabled: Bool?
     private let store: LinkDeviceStore
     private var discovery: LinkDiscovery?
     private var pairing: PairingClient?
@@ -191,6 +253,10 @@ public extension SecureLinkError {
             find(id, pairing: false, endpoint: endpoint) { [weak self] endpoint in
                 guard let self, self.generation == token else { return }
                 let client = SecureLinkClient(credential: credential, endpoint: endpoint); self.client = client
+                client.onTrackpadStatus = { [weak self] enabled in
+                    guard let self, self.generation == token else { return }
+                    self.trackpadEnabled = enabled
+                }
                 client.onVoiceFeedback = { [weak self] value in
                     guard let self, self.generation == token else { return }; self.onVoiceFeedback?(value)
                 }
@@ -198,6 +264,7 @@ public extension SecureLinkError {
                     guard let self, self.generation == token else { return }
                     self.finishSearch(); self.busy = false; self.connectedID = id
                     self.message = "已连接。可以使用手机麦克风，在 Mac 上转写。"
+                    self.sendButton(TrackpadStatus.query)
                 }
                 client.onDisconnected = { [weak self] _ in
                     guard let self, self.generation == token else { return }; self.fail(.connection)
@@ -230,15 +297,28 @@ public extension SecureLinkError {
         generation = UUID(); finishSearch()
         let exchange = pairing; pairing = nil; exchange?.cancel()
         let old = client; client = nil; old?.stop()
-        busy = false; connectedID = nil; devices = store.devices; message = "连接已停止，可点击连接重试。"
+        busy = false; connectedID = nil; trackpadEnabled = nil; devices = store.devices; message = "连接已停止，可点击连接重试。"
         onConnectionEnded?()
     }
     private func fail(_ error: SecureLinkError) { stop(); message = error.userMessage }
-    public func sendTest() {
+    public func sendTrackpad(_ input: TrackpadInput) {
+        guard trackpadEnabled == true, connectedID != nil, let client else { return }
+        do {
+            switch input {
+            case let .move(x, y): try client.send(.pointer(.move(x: x, y: y)))
+            case let .scroll(x, y): try client.send(.pointer(.scroll(x: x, y: y)))
+            case .click:
+                try client.send(.pointer(.button(.primary, .down)))
+                try client.send(.pointer(.button(.primary, .up)))
+            }
+        } catch { fail(.connection) }
+    }
+    public func sendTest() { sendButton("connection-test") }
+    private func sendButton(_ id: String) {
         guard connectedID != nil, let client else { return }
         do {
-            try client.send(.button(RemoteButton(id: "connection-test", phase: .down)))
-            try client.send(.button(RemoteButton(id: "connection-test", phase: .up)))
+            try client.send(.button(RemoteButton(id: id, phase: .down)))
+            try client.send(.button(RemoteButton(id: id, phase: .up)))
         } catch { fail(.connection) }
     }
     public func sendAudio(_ value: LinkMessage) throws {
