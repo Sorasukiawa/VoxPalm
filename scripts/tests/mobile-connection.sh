@@ -24,6 +24,7 @@ wait_label() {
 xcrun simctl terminate "$id" "$app"
 xcrun simctl launch "$id" "$app"
 tap '连接 Mac'
+tap 'Mac 1，连接'
 wait_label 'Mac 1'
 tap '设置'
 tap '发送连接测试'

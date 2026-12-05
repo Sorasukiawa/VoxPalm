@@ -74,7 +74,17 @@ final class RoundKeyControl: UIControl {
     }
     private func setPressedAppearance(_ pressed: Bool) {
         isHighlighted = pressed
-        backgroundColor = pressed ? UIColor.white.withAlphaComponent(0.16) : .clear
+        let tint: UIColor = pressed ? .white.withAlphaComponent(0.16) : .clear
+        guard backgroundColor != tint else { return }
+        if UIAccessibility.isReduceMotionEnabled {
+            layer.removeAnimation(forKey: "backgroundColor")
+            backgroundColor = tint
+        } else {
+            UIView.animate(withDuration: pressed ? 0.055 : 0.16, delay: 0,
+                           options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
+                self.backgroundColor = tint
+            }
+        }
     }
     override func accessibilityActivate() -> Bool {
         guard isEnabled else { return false }

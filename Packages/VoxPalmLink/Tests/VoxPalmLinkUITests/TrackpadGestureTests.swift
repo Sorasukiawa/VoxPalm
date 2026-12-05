@@ -39,3 +39,16 @@ import VoxPalmLink
     pad.cancel(remaining: 0)
     #expect(pad.ended(center: .zero, time: 1.1, remaining: 0, inside: true) == nil)
 }
+
+@Test func 微光只跟随正在接收移动或滚动的手势() {
+    var gesture = TrackpadGesture()
+    #expect(!gesture.tracking)
+    gesture.began(count: 1, center: .zero, time: 0)
+    #expect(gesture.tracking)
+    gesture.began(count: 2, center: .zero, time: 0.1)
+    #expect(gesture.tracking)
+    _ = gesture.ended(center: .zero, time: 0.2, remaining: 1, inside: true)
+    #expect(!gesture.tracking)
+    gesture.cancel(remaining: 0)
+    #expect(!gesture.tracking)
+}

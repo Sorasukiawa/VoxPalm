@@ -3,13 +3,9 @@ import SwiftUI
 import VoxPalmLinkNetwork
 
 @MainActor public struct MobilePairingView: View {
-    private enum Panel: String, Identifiable {
-        case settings, devices
-        var id: Self { self }
-    }
     @ObservedObject private var model: ClientPairingModel
     @Environment(\.scenePhase) private var scenePhase
-    @State private var panel: Panel?
+    @State private var settingsOpen = false
     @State private var lastConnected: UUID?
     private enum FeedbackSource { case none, attempt, session }
     @State private var feedbackSource: FeedbackSource = .none
@@ -25,14 +21,11 @@ import VoxPalmLinkNetwork
 
     public var body: some View {
         ZStack {
-            MobileRemoteView(model: model, voice: voice, reconnecting: reconnectTarget != nil,
-                             connectionNotice: connectionNotice,
-                             choose: chooseMac, settings: { panel = .settings })
-                .id(model.connectedID)
+            MobileRemoteView(model: model, voice: voice, quickPeer: quickPeer,
+                             reconnecting: reconnectTarget != nil, connectionNotice: connectionNotice,
+                             connect: connect, settings: { settingsOpen = true })
         }
-        .sheet(item: $panel, onDismiss: clearEntry) { current in
-            if current == .settings { settingsPanel } else { devicePicker }
-        }
+        .sheet(isPresented: $settingsOpen, onDismiss: clearEntry) { settingsPanel }
         .onChange(of: model.connectedID) { id in
             if let id {
                 lastConnected = id; feedbackSource = .session
@@ -43,7 +36,7 @@ import VoxPalmLinkNetwork
         .onChange(of: scenePhase) { phase in
             if phase != .active { voice.cancel() } else { voice.refreshPermission() }
             if phase == .background || (phase == .inactive && !voice.requestingPermission) { model.stop(); feedbackSource = .none }
-            if phase == .background { clearEntry(); panel = nil }
+            if phase == .background { clearEntry(); settingsOpen = false }
         }
         .onDisappear { voice.cancel(); model.stop() }
     }
@@ -57,39 +50,12 @@ import VoxPalmLinkNetwork
         guard model.connectedID == nil, let lastConnected, paired.contains(where: { $0.id == lastConnected }) else { return nil }
         return lastConnected
     }
-    private func chooseMac() {
-        if model.busy { panel = .settings }
-        else if model.connectedID != nil { panel = .devices }
-        else if let id = reconnectTarget { connect(id) }
-        else if paired.count == 1, let device = paired.first { connect(device.id) }
-        else { panel = paired.isEmpty ? .settings : .devices }
-    }
+    private var quickPeer: UUID? { reconnectTarget ?? (paired.count == 1 ? paired.first?.id : nil) }
     private func connect(_ id: UUID) {
-        panel = nil; feedbackSource = .attempt
+        settingsOpen = false; feedbackSource = .attempt
         model.connect(id)
     }
     private func clearEntry() { scanning = false; manual = false; code = "" }
-
-    private var devicePicker: some View {
-        NavigationStack {
-            List {
-                ForEach(Array(model.devices.enumerated()), id: \.element.id) { index, device in
-                    if device.state == .paired {
-                        Button {
-                            if model.connectedID == device.id { panel = nil } else { connect(device.id) }
-                        } label: {
-                            HStack {
-                                Label("Mac \(index + 1)", systemImage: "laptopcomputer")
-                                Spacer()
-                                if model.connectedID == device.id { Image(systemName: "checkmark").accessibilityLabel("已连接") }
-                            }
-                        }.buttonStyle(.borderless)
-                    }
-                }
-            }.navigationTitle("选择 Mac").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { panel = nil } } }
-        }.presentationDetents([.medium, .large])
-    }
 
     private var settingsPanel: some View {
         NavigationStack {
@@ -116,10 +82,10 @@ import VoxPalmLinkNetwork
                 }.font(.footnote).foregroundStyle(.secondary)
             }
             .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { panel = nil } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { settingsOpen = false } } }
             .sheet(isPresented: $scanning) {
                 ScannerSheet { result in
-                    guard scanning, panel == .settings, scenePhase == .active else { return }
+                    guard scanning, settingsOpen, scenePhase == .active else { return }
                     scanning = false
                     if let result { model.pair(code: result) }
                 }
@@ -157,7 +123,7 @@ import VoxPalmLinkNetwork
                             Button("发送连接测试") { model.sendTest() }.buttonStyle(.borderedProminent).disabled(voice.active)
                             Text("在 Mac「手机」页查看次数。此按钮不会录音或操作其他 App。")
                                 .font(.caption).foregroundStyle(.secondary)
-                            Button("断开连接") { feedbackSource = .none; model.stop(); panel = nil }
+                            Button("断开连接") { feedbackSource = .none; model.stop(); settingsOpen = false }
                         } else { Button("连接") { connect(device.id) }.disabled(model.busy) }
                     } else { Text("上次配对未完成或仍需清理").font(.caption).foregroundStyle(.secondary) }
                     Button(device.state == .paired ? "移除配对" : "重试清理", role: .destructive) { model.revoke(device.id) }
