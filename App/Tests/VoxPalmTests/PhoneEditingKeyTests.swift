@@ -22,13 +22,15 @@ import VoxPalmLink
 }
 
 @Test @MainActor func 编辑快捷键遵守美式及法式键盘的Command映射() throws {
-    func code(_ identifier: String) throws -> UInt16? {
+    func code(_ identifier: String, _ key: RemoteEditingKey = .undo) throws -> UInt16? {
         let filter = [kTISPropertyInputSourceID as String: identifier] as CFDictionary
         let sources = TISCreateInputSourceList(filter, true).takeRetainedValue() as NSArray
         let value = try #require(sources.firstObject)
         let layout = value as! TISInputSource
-        return PhoneEditingKeys.combination(.undo, layout: layout)?.keyCode
+        return PhoneEditingKeys.combination(key, layout: layout)?.keyCode
     }
     #expect(try code("com.apple.keylayout.US") == 6)
     #expect(try code("com.apple.keylayout.French") == 13)
+    #expect(try code("com.apple.keylayout.US", .paste) == 9)
+    #expect(try code("com.apple.keylayout.Dvorak", .paste) == 47)
 }

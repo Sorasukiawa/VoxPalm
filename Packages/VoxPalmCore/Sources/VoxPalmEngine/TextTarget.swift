@@ -378,6 +378,7 @@ public enum TextDelivery {
         case inserted(appName: String?)
         /// 没贴，字放进了剪贴板
         case copied(DeliveryBlock)
+        case undelivered
     }
 
     /// 看现在能不能贴字（不贴）。captured：按键那一刻记下的目标，nil 表示不比。
@@ -400,12 +401,12 @@ public enum TextDelivery {
             block = .targetChanged
         }
         if let block {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-            return (.copied(block), now)
+            return (TextInserter.copyToClipboard(text) ? .copied(block) : .undelivered, now)
         }
-        TextInserter.insert(text, method: method)
-        return (.inserted(appName: now?.appName), now)
+        let dispatched = TextInserter.dispatch(text, method: method) {
+            KeyPoster.canPost && now?.isStillFocused() == true
+        }
+        return (dispatched ? .inserted(appName: now?.appName) : .undelivered, now)
     }
 
     /// 确认能按再按回车，返回给用户看的结果。焦点不在输入框上时和贴字一样，先放进那一块里唯一的输入框。
@@ -418,12 +419,10 @@ public enum TextDelivery {
             now = refocused
             block = DeliveryRule.sendReturn(trusted: KeyPoster.canPost, field: refocused.field, changed: false)
         }
-        if block == nil, !DeliveryRule.stillForeground(expectedPID: now?.pid,
-                                                      currentPID: NSWorkspace.shared.frontmostApplication?.processIdentifier) {
-            block = .targetChanged
-        }
         if let block { return block.returnMessage }
-        KeyPoster.post(.returnKey)
+        guard KeyPoster.canPost else { return DeliveryBlock.noPermission.returnMessage }
+        guard now?.isStillFocused() == true else { return DeliveryBlock.targetChanged.returnMessage }
+        guard KeyPoster.dispatch(.returnKey) else { return "未能发送回车" }
         return "已在「\(now?.appName ?? "前台 App")」按了回车"
     }
 

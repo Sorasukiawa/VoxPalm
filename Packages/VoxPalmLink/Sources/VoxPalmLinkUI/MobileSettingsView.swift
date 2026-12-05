@@ -16,10 +16,9 @@ import VoxPalmLinkNetwork
     let remove: (UUID) -> Void
     let done: () -> Void
 
-    private enum Page: Hashable { case device(UUID), help }
+    private enum Page: Hashable { case device(UUID), trackpad, help }
     @State private var path: [Page] = []
     @State private var enteringCode = false
-    @State private var testedDevice: UUID?
     @State private var removalFailed = false
     @Environment(\.openURL) private var openURL
 
@@ -32,6 +31,7 @@ import VoxPalmLinkNetwork
                     feedbackRows(id: "settings.status")
                 }
                 Section {
+                    NavigationLink(value: Page.trackpad) { Label("触控板", systemImage: "rectangle.and.hand.point.up.left") }
                     microphoneRow
                     NavigationLink(value: Page.help) { Label("连接帮助", systemImage: "questionmark.circle") }
                 }
@@ -41,6 +41,7 @@ import VoxPalmLinkNetwork
             .navigationDestination(for: Page.self) { page in
                 switch page {
                 case let .device(id): deviceDetails(id)
+                case .trackpad: TrackpadPreferencesView()
                 case .help: help
                 }
             }
@@ -48,8 +49,7 @@ import VoxPalmLinkNetwork
         }
         .preferredColorScheme(.dark)
         .tint(.white)
-        .onChange(of: model.connectedID) { _ in testedDevice = nil }
-        .onChange(of: path) { _ in removalFailed = false; testedDevice = nil }
+        .onChange(of: path) { _ in removalFailed = false }
         .onChange(of: model.devices) { devices in
             if case let .device(id) = path.last, !devices.contains(where: { $0.id == id }) { path.removeLast() }
         }
@@ -140,12 +140,14 @@ import VoxPalmLinkNetwork
                 Section("连接") {
                     LabeledContent("状态", value: current ? "已连接" : (device.state == .paired ? "未连接" : "待清理"))
                     if current {
-                        Button {
-                            model.sendTest()
-                            if model.connectedID == id { testedDevice = id }
-                        } label: { Label("测试连接", systemImage: "antenna.radiowaves.left.and.right") }
-                        .disabled(voice.active)
-                        if testedDevice == id { Text("已发出测试，请在 Mac「手机」页查看接收次数。").font(.footnote).foregroundStyle(.secondary) }
+                        Button(action: model.sendTest) {
+                            Label("测试连接", systemImage: "antenna.radiowaves.left.and.right")
+                        }
+                        .disabled(voice.active || model.connectionTest.waiting)
+                        if let message = model.connectionTest.message {
+                            Text(message).font(.footnote).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("settings.test.result")
+                        }
                         Button("断开连接", action: disconnect)
                     } else if device.state == .paired {
                         Button("连接") { connect(id) }.disabled(model.busy)
@@ -172,6 +174,7 @@ import VoxPalmLinkNetwork
         List {
             Section("找不到 Mac") {
                 Text("确认两端在同一局域网，例如连接同一 Wi-Fi。")
+                Text("访客 Wi-Fi 可能隔离设备。若使用 VPN，请检查是否允许访问局域网。")
                 Text("在 Mac 的掌声「设置 → 手机」中开启「允许手机连接和语音输入」。两端的系统设置也要允许掌声访问本地网络。")
             }
             Section("需要重新配对") {
@@ -183,6 +186,31 @@ import VoxPalmLinkNetwork
             }
         }.scrollContentBackground(.hidden).background(Color.black)
             .navigationTitle("连接帮助").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct TrackpadPreferencesView: View {
+    @AppStorage(TrackpadPreferences.pointerKey) private var pointer = TrackpadSpeed.standard
+    @AppStorage(TrackpadPreferences.scrollKey) private var scroll = TrackpadSpeed.standard
+    @AppStorage(TrackpadPreferences.reverseKey) private var reverse = false
+
+    var body: some View {
+        Form {
+            Section {
+                speedPicker("指针速度", selection: $pointer)
+                speedPicker("滚动速度", selection: $scroll)
+                Toggle("反转滚动方向", isOn: $reverse)
+                    .tint(.green)
+            } footer: { Text("仅影响这台手机或平板。新的手势使用新的设置。") }
+        }
+        .scrollContentBackground(.hidden).background(Color.black)
+        .navigationTitle("触控板").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func speedPicker(_ title: String, selection: Binding<TrackpadSpeed>) -> some View {
+        Picker(title, selection: selection) {
+            ForEach(TrackpadSpeed.allCases, id: \.self) { speed in Text(speed.title).tag(speed) }
+        }
     }
 }
 

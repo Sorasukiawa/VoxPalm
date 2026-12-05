@@ -74,6 +74,10 @@ import VoxPalmLink
         guard !stopped, let binding, let channel else { return }
         channel.send(VoiceFeedbackCodec.frame(value, session: binding.sessionID))
     }
+    func sendTestReceipt(_ receipt: ConnectionTestReceipt) {
+        guard !stopped, let binding, let channel else { return }
+        channel.send(receipt.frame(session: binding.sessionID))
+    }
     func sendEditingKeyFeedback(_ feedback: EditingKeyFeedback) {
         guard !stopped, let binding, let channel else { return }
         channel.send(feedback.frame(session: binding.sessionID))
@@ -101,6 +105,7 @@ import VoxPalmLink
     private var closed = false
     public var onReady: (() -> Void)?
     public var onDisconnected: ((SecureLinkError?) -> Void)?
+    var onTestReceipt: ((ConnectionTestReceipt) -> Void)?
     var onEditingKeyFeedback: ((EditingKeyFeedback) -> Void)?
     var onTrackpadStatus: ((Bool) -> Void)?
     public var onVoiceFeedback: ((VoiceFeedback) -> Void)?
@@ -150,6 +155,9 @@ import VoxPalmLink
                 if body.first == TrackpadStatus.frameType {
                     let enabled = try TrackpadStatus.decode(body, session: sessionID)
                     onTrackpadStatus?(enabled)
+                } else if ConnectionTestReceipt.matches(body) {
+                    let receipt = try ConnectionTestReceipt.decode(body, session: sessionID)
+                    onTestReceipt?(receipt)
                 } else if EditingKeyFeedback.matches(body) {
                     let feedback = try EditingKeyFeedback.decode(body, session: sessionID)
                     onEditingKeyFeedback?(feedback)

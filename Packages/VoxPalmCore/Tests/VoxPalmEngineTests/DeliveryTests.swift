@@ -8,7 +8,7 @@ import ApplicationServices
 private let textArea = FieldFacts(role: "AXTextArea", valueSettable: true, text: "你好")
 private let password = FieldFacts(role: "AXTextField", subrole: "AXSecureTextField", valueSettable: true)
 
-@Test @MainActor func 连续粘贴两段后还原最初的多格式内容() {
+@Test @MainActor func 连续粘贴两段后还原最初的多格式内容() throws {
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
     let original = NSPasteboardItem()
@@ -16,10 +16,10 @@ private let password = FieldFacts(role: "AXTextField", subrole: "AXSecureTextFie
     original.setData(Data([1, 2, 3]), forType: .rtf)
     board.writeObjects([original])
     let contents = TemporaryPasteboardContents(board)
-    let first = contents.replace(with: "第一句")
+    let first = try #require(contents.replace(with: "第一句"))
     let field = NSTextView()
     #expect(field.readSelection(from: board))
-    let second = contents.replace(with: "第二句")
+    let second = try #require(contents.replace(with: "第二句"))
     contents.restore(change: first)
     field.setSelectedRange(NSRange(location: field.string.utf16.count, length: 0))
     #expect(field.readSelection(from: board))
@@ -29,18 +29,18 @@ private let password = FieldFacts(role: "AXTextField", subrole: "AXSecureTextFie
     #expect(board.data(forType: .rtf) == Data([1, 2, 3]))
 }
 
-@Test @MainActor func 用户在等待期间复制的内容优先() {
+@Test @MainActor func 用户在等待期间复制的内容优先() throws {
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
     let contents = TemporaryPasteboardContents(board)
-    let first = contents.replace(with: "第一句")
+    let first = try #require(contents.replace(with: "第一句"))
     board.clearContents()
     board.setString("用户新复制", forType: .string)
-    let second = contents.replace(with: "第二句")
+    let second = try #require(contents.replace(with: "第二句"))
     contents.restore(change: first)
     contents.restore(change: second)
     #expect(board.string(forType: .string) == "用户新复制")
-    let third = contents.replace(with: "第三句")
+    let third = try #require(contents.replace(with: "第三句"))
     board.clearContents()
     board.setString("再次复制", forType: .string)
     contents.restore(change: third)
@@ -242,4 +242,35 @@ private let password = FieldFacts(role: "AXTextField", subrole: "AXSecureTextFie
     #expect(!captured.isStillFocused(frontmost: { 42 }, focus: { nil }))
     var pid: Int32 = 42
     #expect(!captured.isStillFocused(frontmost: { pid }, focus: { pid = 43; return first }))
+}
+
+@Test @MainActor func 写入失败不发送粘贴并还原仍归自己的剪贴板() {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    board.setString("原内容", forType: .string)
+    let contents = TemporaryPasteboardContents(board)
+    let failed = contents.replace(with: "新内容", write: { _, _ in false })
+    #expect(failed == nil)
+    #expect(board.string(forType: .string) == "原内容")
+    let changed = contents.replace(with: "新内容", write: { board, _ in
+        board.clearContents(); board.setString("用户新复制", forType: .string)
+        return false
+    })
+    #expect(changed == nil)
+    #expect(board.string(forType: .string) == "用户新复制")
+}
+
+@Test @MainActor func 焦点检查期间剪贴板换了主人则不发键不覆盖() throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let contents = TemporaryPasteboardContents(board)
+    let change = try #require(contents.replace(with: "转写"))
+    var posted = false
+    let result = contents.dispatch(change: change, validate: {
+        board.clearContents()
+        board.setString("新复制", forType: .string)
+        return true
+    }, post: { posted = true; return true })
+    #expect(!result && !posted)
+    #expect(board.string(forType: .string) == "新复制")
 }

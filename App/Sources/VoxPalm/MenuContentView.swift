@@ -316,7 +316,7 @@ private struct SwitcherHeader: View {
     }
 }
 
-/// 最近出的字：最多 3 条，鼠标移上去出现拷贝按钮；新的一条从上面滑进来。
+/// 最近出的字：最多 3 条，每条可直接拷贝；新的一条从上面滑进来。
 struct RecentList: View {
     @Environment(AppModel.self) private var model
 
@@ -350,14 +350,13 @@ private struct RecentRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(record.text).font(.callout.weight(.medium)).lineLimit(1).textSelection(.enabled)
                 TimelineView(.periodic(from: record.at, by: 30)) { context in
-                    Text("\(record.app ?? "剪贴板") · \(Self.ago(context.date.timeIntervalSince(record.at)))")
+                    Text("\(record.destinationName) · \(Self.ago(context.date.timeIntervalSince(record.at)))")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 4)
             Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(record.text, forType: .string)
+                guard TextInserter.copyToClipboard(record.text) else { return }
                 withAnimation(Motion.pick(Motion.bounce)) { copied = true }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { withAnimation { copied = false } }
             } label: {
@@ -367,8 +366,8 @@ private struct RecentRow: View {
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(.borderless)
-            .opacity(hovering || copied ? 1 : 0)
-            .help("拷贝")
+            .accessibilityLabel(copied ? "已拷贝" : "拷贝这条转写")
+            .help("拷贝这条转写")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -443,7 +442,7 @@ struct TalkCard: View {
         case .transcribing: return .transcribing
         case .idle:
             if model.isPaused { return .paused }
-            if showsDone { return .done }
+            if showsDone, model.latestDelivery != nil { return .done }
             return model.talkKey == nil ? .noKey : .idle
         }
     }
@@ -463,10 +462,13 @@ struct TalkCard: View {
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
             .strokeBorder(phase == .idle || phase == .noKey || phase == .paused ? Color.primary.opacity(0.08) : tint.opacity(0.35), lineWidth: 0.5))
         .animation(Motion.pick(Motion.bounce), value: phase)
-        .onChange(of: model.lastInsertedAt) { _, new in
-            guard new != nil else { return }
+        .task(id: model.latestDelivery?.id) {
+            guard let record = model.latestDelivery else { showsDone = false; return }
+            let remaining = min(2.2, 2.2 + record.at.timeIntervalSinceNow)
+            guard remaining > 0 else { showsDone = false; return }
             showsDone = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { showsDone = false }
+            do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
+            showsDone = false
         }
     }
 
@@ -474,7 +476,7 @@ struct TalkCard: View {
         switch phase {
         case .armed, .listening: return Brand.coralTop
         case .transcribing: return Brand.lavender
-        case .done: return .tileGreen
+        case .done: return model.latestDelivery?.destination == .recentOnly ? .orange : .tileGreen
         default: return .primary
         }
     }
@@ -548,9 +550,9 @@ struct TalkCard: View {
                 ShimmerLines().frame(width: 120, height: 14)
             }
         case .done:
-            let record = model.recentTranscripts.first
+            let record = model.latestDelivery
             VStack(alignment: .leading, spacing: 3) {
-                Text("已输入 \(record?.text.count ?? 0) 字 → \(record?.app ?? "剪贴板")").font(.headline).lineLimit(1)
+                Text(record?.deliveryTitle ?? "转写已完成").font(.headline).lineLimit(1)
                 if let text = record?.text {
                     Text("「\(text)」").font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
@@ -570,7 +572,7 @@ struct TalkOrb: View {
     private let size: CGFloat = 38
 
     private var animated: Bool { (phase == .armed || phase == .listening) && !Motion.reduceMotion }
-    private var pressable: Bool { phase == .idle || phase == .noKey || trying }
+    private var pressable: Bool { phase == .idle || phase == .noKey || phase == .done || trying }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !animated)) { context in
@@ -626,8 +628,14 @@ struct TalkOrb: View {
                 .overlay(Image(systemName: "text.alignleft").font(.system(size: 14, weight: .bold)).foregroundStyle(.white))
                 .transition(.scale(scale: 0.8).combined(with: .opacity))
         case .done:
-            Circle().fill(Color.tileGreen).frame(width: size, height: size)
-                .overlay(Image(systemName: "checkmark").font(.system(size: 15, weight: .heavy)).foregroundStyle(.white))
+            let destination = model.latestDelivery?.destination
+            let symbol = switch destination {
+            case .clipboard: "doc.on.clipboard"
+            case .recentOnly: "exclamationmark"
+            default: "checkmark"
+            }
+            Circle().fill(destination == .recentOnly ? Color.orange : .tileGreen).frame(width: size, height: size)
+                .overlay(Image(systemName: symbol).font(.system(size: 15, weight: .heavy)).foregroundStyle(.white))
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
         default:
             ZStack {

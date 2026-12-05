@@ -137,7 +137,9 @@ public extension SecureLinkError {
                     self.editingClients.insert(id)
                     host.sendEditingKeyFeedback(.available)
                 case let .button(button):
-                    if let key = RemoteEditingKey(rawValue: button.id) {
+                    if button.phase == .up, let receipt = ConnectionTestReceipt(buttonID: button.id) {
+                        host.sendTestReceipt(receipt)
+                    } else if let key = RemoteEditingKey(rawValue: button.id) {
                         self.receiveEditingKey(key, phase: button.phase, from: id)
                     }
                 case let .pointer(pointer): self.receivePointer(pointer, from: id)
@@ -224,11 +226,27 @@ public extension SecureLinkError {
     public func sendVoiceFeedback(_ feedback: VoiceFeedback, to peer: UUID) { hosts[peer]?.sendVoiceFeedback(feedback) }
 }
 
+public enum ConnectionTestStatus: Equatable, Sendable {
+    case idle, waiting(UUID), confirmed, unconfirmed
+
+    public var waiting: Bool { if case .waiting = self { return true }; return false }
+    public var message: String? {
+        switch self {
+        case .idle: return nil
+        case .waiting: return "正在等待 Mac 回执…"
+        case .confirmed: return "Mac 已确认收到测试。"
+        case .unconfirmed: return "未收到回执。如果 Mac 使用旧版掌声，请在 Mac 的「手机」页查看接收次数。"
+        }
+    }
+}
+
 @MainActor public final class ClientPairingModel: ObservableObject {
     @Published public private(set) var devices: [LinkDeviceRecord]
     @Published public private(set) var message = "在 Mac 的掌声设置中打开「手机」，再扫描二维码。"
     @Published public private(set) var busy = false
     @Published public private(set) var connectedID: UUID?
+    @Published public private(set) var connectionTest: ConnectionTestStatus = .idle
+    private var testDeadline: Task<Void, Never>?
     /// nil 包括尚未收到状态及只支持语音的旧版 Mac。
     @Published public private(set) var trackpadEnabled: Bool?
     @Published public private(set) var editingFeedback: EditingKeyFeedback?
@@ -288,6 +306,11 @@ public extension SecureLinkError {
             find(id, pairing: false, endpoint: endpoint) { [weak self] endpoint in
                 guard let self, self.generation == token else { return }
                 let client = SecureLinkClient(credential: credential, endpoint: endpoint); self.client = client
+                client.onTestReceipt = { [weak self] receipt in
+                    guard let self, self.generation == token, self.connectedID == id,
+                          self.connectionTest == .waiting(receipt.id) else { return }
+                    self.finishTest(.confirmed)
+                }
                 client.onEditingKeyFeedback = { [weak self] feedback in
                     guard let self, self.generation == token else { return }
                     self.editingFeedback = feedback
@@ -338,6 +361,7 @@ public extension SecureLinkError {
         generation = UUID(); finishSearch()
         let exchange = pairing; pairing = nil; exchange?.cancel()
         let old = client; client = nil; old?.stop()
+        finishTest(.idle)
         pressedEditingKeys.removeAll()
         busy = false; connectedID = nil; trackpadEnabled = nil; editingFeedback = nil; devices = store.devices; message = "连接已停止，可点击连接重试。"
         onConnectionEnded?()
@@ -369,7 +393,23 @@ public extension SecureLinkError {
     private func cancelEditingKeys() {
         for key in Array(pressedEditingKeys) { sendEditingKey(key, phase: .cancel) }
     }
-    public func sendTest() { sendButton("connection-test") }
+    public func sendTest() {
+        guard connectedID != nil else { return }
+        let receipt = ConnectionTestReceipt()
+        finishTest(.waiting(receipt.id))
+        testDeadline = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            guard let self, self.connectionTest == .waiting(receipt.id) else { return }
+            self.finishTest(.unconfirmed)
+        }
+        // 顺序传输。旧 Mac 处理第一条并忽略第二条，新 Mac 处理到第二条才回执。
+        sendButton("connection-test")
+        sendButton(receipt.buttonID)
+    }
+    private func finishTest(_ status: ConnectionTestStatus) {
+        testDeadline?.cancel(); testDeadline = nil
+        connectionTest = status
+    }
     private func sendButton(_ id: String) {
         guard connectedID != nil, let client else { return }
         do {

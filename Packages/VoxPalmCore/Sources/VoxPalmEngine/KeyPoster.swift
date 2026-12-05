@@ -16,14 +16,20 @@ public enum KeyPoster {
     public static let marker = SystemEventMonitor.syntheticMarker
 
     public static func post(_ combo: KeyCombo) {
+        _ = dispatch(combo)
+    }
+
+    static func dispatch(_ combo: KeyCombo) -> Bool {
         let source = CGEventSource(stateID: .hidSystemState)
         let flags = CGEventFlags(rawValue: combo.modifiers)
-        for down in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: source, virtualKey: combo.keyCode, keyDown: down) else { continue }
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: combo.keyCode, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: combo.keyCode, keyDown: false) else { return false }
+        for event in [down, up] {
             event.flags = flags
             event.setIntegerValueField(.eventSourceUserData, value: marker)
             event.post(tap: .cghidEventTap)
         }
+        return true
     }
 
     public static func postMediaKey(_ key: MediaKey) {

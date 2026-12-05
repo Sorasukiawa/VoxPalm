@@ -118,7 +118,7 @@ import VoxPalmLinkNetwork
             case .requiresBuiltIn: message = "请在 Mac 设置 → 语音中选择「内置转写」。"
             case .unavailable: message = "Mac 暂停了语音输入，请检查监听状态。"
             case .cancelled: message = "本次已取消，未提交文字。"
-            default: message = "Mac 转写失败，请查看 Mac 上的提示。"
+            default: message = "Mac 未完成这次语音输入，请查看 Mac 上的提示。"
             }
         }
     }
