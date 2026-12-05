@@ -86,9 +86,11 @@ import VoxPalmLink
 
 @Test @MainActor func 麦克风授权晚到不自动开麦且异常块取消() throws {
     let f = Fixture(); f.mic.permissionGranted = false; f.model.refreshPermission()
-    f.model.requestPermission(); f.model.begin()
+    var replies = 0
+    f.model.requestPermission { replies += 1 }; f.model.begin()
     #expect(f.messages.isEmpty && f.mic.starts == 0)
     f.mic.permissionGranted = true; f.mic.permissions?(true)
+    #expect(replies == 1 && !f.model.requestingPermission)
     #expect(f.messages.isEmpty && f.mic.starts == 0)
     let id = try f.start(); f.model.receive(VoiceFeedback(id: id, state: .accepted))
     f.mic.pcm?(Data(count: 1282))

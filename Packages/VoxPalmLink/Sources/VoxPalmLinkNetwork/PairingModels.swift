@@ -10,7 +10,7 @@ public extension SecureLinkError {
         case .invalidCode, .invalidCredential: return "配对码无效，请重新扫码或完整粘贴。"
         case .storage: return "设备记录或钥匙串暂时不可用。待清理的记录可点击撤销重试；请勿删除原文件。"
         case .consumed: return "这个配对码已经使用，请在 Mac 上重新生成。"
-        default: return "未能连接。请确认两端在同一网络，并在系统设置的隐私与安全性中允许掌声访问本地网络，然后重试。"
+        default: return "未能连接。请确认两端在同一局域网、Mac 已允许手机连接，并在系统设置中允许掌声访问本地网络。"
         }
     }
 }
@@ -385,8 +385,8 @@ public extension SecureLinkError {
         }
     }
     public func revoke(_ id: UUID) {
-        // 撤销任一设备前结束当前操作，避免旧配对完成回调重新加入记录。
-        stop()
+        // 清理活动会话或尚未完成的交换；移除其他闲置配对时保留当前 Mac。
+        if busy || connectedID == id { stop() }
         do { try store.remove(id: id); message = "已移除 Mac。再次使用需要重新配对。" }
         catch { message = SecureLinkError.storage.userMessage }
         devices = store.devices

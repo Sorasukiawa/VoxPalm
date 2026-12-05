@@ -44,12 +44,13 @@ import VoxPalmLinkNetwork
         self.microphone = microphone; self.connection = connection
         microphoneAllowed = microphone.permissionGranted
     }
-    func requestPermission() {
+    func requestPermission(onReply: (() -> Void)? = nil) {
         guard !requestingPermission, !active else { return }
         requestingPermission = true
         microphone.requestPermission { [weak self] granted in
             guard let self else { return }
             self.requestingPermission = false; self.microphoneAllowed = granted
+            onReply?()
             self.message = granted ? (self.connection.ready() ? Self.idleMessage : "麦克风已就绪。连接 Mac 后按住说话。") : "麦克风未获授权，请在系统设置中允许掌声使用麦克风。"
         }
     }

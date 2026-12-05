@@ -7,14 +7,26 @@ import VoxPalmLinkNetwork
     @Environment(\.scenePhase) private var scenePhase
     @State private var settingsOpen = false
     @State private var lastConnected: UUID?
-    private enum FeedbackSource { case none, attempt, session }
+    private enum FeedbackSource: Equatable {
+        case none, attempt(UUID), session(UUID)
+        var peer: UUID? {
+            switch self {
+            case .none: return nil
+            case let .attempt(id), let .session(id): return id
+            }
+        }
+    }
     @State private var feedbackSource: FeedbackSource = .none
-    @State private var scanning = false
-    @State private var pickerScanning = false
+    private enum ScanOrigin { case picker, settings }
+    private struct ScanRequest: Identifiable {
+        let id = UUID()
+        let origin: ScanOrigin
+    }
+    @State private var scan: ScanRequest?
     @State private var cameraPermissionPending = false
+    @State private var lastPermissionReply: ContinuousClock.Instant?
+    @State private var inactiveCheck: Task<Void, Never>?
     @State private var showPairingFeedback = false
-    @State private var manual = false
-    @State private var code = ""
     @StateObject private var voice: MobileVoiceModel
 
     public init(model: ClientPairingModel) {
@@ -26,44 +38,73 @@ import VoxPalmLinkNetwork
         ZStack {
             MobileRemoteView(model: model, voice: voice, quickPeer: quickPeer,
                              reconnecting: reconnectTarget != nil, connectionNotice: connectionNotice,
-                             connect: connect, settings: { showPairingFeedback = false; settingsOpen = true },
-                             keepPickerDuringPrompt: pickerScanning || discoveringNewMac, scan: {
-                                 guard !model.busy, !voice.active else { return }
-                                 showPairingFeedback = false; pickerScanning = true
-                             }, showPairingFeedback: $showPairingFeedback)
+                             connect: connect, settings: { settingsOpen = true },
+                             keepPickerDuringPrompt: scan?.origin == .picker || discoveringNewMac,
+                             scan: { openScanner(.picker) }, showPairingFeedback: $showPairingFeedback)
         }
-        .sheet(isPresented: $settingsOpen, onDismiss: clearEntry) { settingsPanel }
-        .sheet(isPresented: $pickerScanning, onDismiss: { cameraPermissionPending = false }) {
-            ScannerSheet(switchingFromMac: model.connectedID != nil, permissionPending: { pending in
-                if pickerScanning { cameraPermissionPending = pending }
-            }) { result in
-                guard pickerScanning else { return }
-                pickerScanning = false; cameraPermissionPending = false
-                guard let result, scenePhase == .active, !model.busy, !voice.active else { return }
-                showPairingFeedback = true
-                model.pair(code: result)
-            }
+        .sheet(isPresented: $settingsOpen, onDismiss: {
+            if scan?.origin == .settings { closeScanner() }
+        }) {
+            MobileSettingsView(model: model, voice: voice, status: settingsStatus,
+                               statusPeer: showPairingFeedback ? nil : feedbackSource.peer,
+                               scan: { openScanner(.settings) }, pair: submitPairing, connect: connect,
+                               disconnect: { feedbackSource = .none; showPairingFeedback = false; model.stop() },
+                               requestMicrophone: { voice.requestPermission(onReply: permissionReplied) },
+                               remove: remove, done: { settingsOpen = false })
+                .sheet(item: scannerBinding(for: .settings), content: scanSheet)
         }
+        .sheet(item: scannerBinding(for: .picker), content: scanSheet)
         .onChange(of: model.connectedID) { id in
             if let id {
-                lastConnected = id; feedbackSource = .session
+                lastConnected = id; feedbackSource = .session(id)
                 voice.connected()
+            } else if !model.busy, case .session = feedbackSource {
+                // 原连接随后中断时，本轮断线信息优先于上一次无效配对码的提示。
+                showPairingFeedback = false
             }
         }
         .tint(Color(red: 0.9, green: 0.31, blue: 0.28))
         .onChange(of: scenePhase) { phase in
-            if phase != .active { voice.cancel() } else { voice.refreshPermission() }
-            if phase == .background || (phase == .inactive && !voice.requestingPermission && !cameraPermissionPending && !discoveringNewMac) { model.stop(); feedbackSource = .none }
-            if phase == .background { clearEntry(); settingsOpen = false; pickerScanning = false; cameraPermissionPending = false; showPairingFeedback = false }
+            inactiveCheck?.cancel(); inactiveCheck = nil
+            if phase == .active {
+                voice.refreshPermission()
+            } else {
+                voice.cancel()
+                if phase == .background {
+                    stopConnection(); closeScanner(); settingsOpen = false; showPairingFeedback = false
+                    lastPermissionReply = nil
+                } else if !voice.requestingPermission && !cameraPermissionPending && !discoveringNewMac {
+                    if let reply = lastPermissionReply, reply.duration(to: .now) < .seconds(1) {
+                        checkPermissionReturn()
+                    } else { stopConnection() }
+                }
+            }
         }
-        .onDisappear { voice.cancel(); model.stop() }
+        .onDisappear { inactiveCheck?.cancel(); voice.cancel(); model.stop() }
+    }
+
+    private func stopConnection() { model.stop(); feedbackSource = .none }
+    private func permissionReplied() {
+        lastPermissionReply = .now
+        if scenePhase == .inactive { checkPermissionReturn() }
+    }
+    private func checkPermissionReturn() {
+        // 系统可能先回报授权，再短暂发送 inactive/active。持续失活仍须断开。
+        inactiveCheck?.cancel()
+        inactiveCheck = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            guard scenePhase == .inactive, !cameraPermissionPending, !voice.requestingPermission,
+                  !discoveringNewMac else { return }
+            stopConnection()
+        }
     }
 
     private var discoveringNewMac: Bool { showPairingFeedback && model.busy && model.connectedID == nil }
 
     private var connectionNotice: String? {
         guard model.connectedID == nil, !model.busy, feedbackSource != .none else { return nil }
-        return feedbackSource == .session && voice.message == MobileVoiceModel.disconnectedMessage ? voice.message : model.message
+        if case .session = feedbackSource, voice.message == MobileVoiceModel.disconnectedMessage { return voice.message }
+        return model.message
     }
     private var paired: [LinkDeviceRecord] { model.devices.filter { $0.state == .paired } }
     private var reconnectTarget: UUID? {
@@ -72,88 +113,50 @@ import VoxPalmLinkNetwork
     }
     private var quickPeer: UUID? { reconnectTarget ?? (paired.count == 1 ? paired.first?.id : nil) }
     private func connect(_ id: UUID) {
-        settingsOpen = false; showPairingFeedback = false; feedbackSource = .attempt
+        showPairingFeedback = false; feedbackSource = .attempt(id)
         model.connect(id)
     }
-    private func clearEntry() { scanning = false; manual = false; code = "" }
-
-    private var settingsPanel: some View {
-        NavigationStack {
-            List {
-                Section("配对新 Mac") {
-                    Button { scanning = true } label: { Label("扫描 Mac 上的二维码", systemImage: "qrcode.viewfinder") }
-                        .disabled(model.busy || model.connectedID != nil)
-                    Button("使用一次性长码") { manual = true }.disabled(model.busy || model.connectedID != nil)
-                }
-                Section {
-                    Text(model.message).font(.callout).foregroundStyle(.secondary)
-                    if model.busy { Button("取消连接或配对") { feedbackSource = .none; model.stop() } }
-                }
-                deviceRows
-                if !voice.microphoneAllowed {
-                    Section("语音") {
-                        Button("启用手机麦克风") { voice.requestPermission() }.disabled(voice.requestingPermission)
-                        if voice.message != MobileVoiceModel.idleMessage { Text(voice.message).font(.footnote) }
-                    }
-                }
-                Section {
-                    Text("两端需要在同一网络。在 Mac 的掌声设置中允许手机连接，并为这台手机开启触控板与编辑键。")
-                    Text("按住说话使用 Mac 的内置转写。移出按钮或离开前台会取消录音。")
-                }.font(.footnote).foregroundStyle(.secondary)
-            }
-            .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { settingsOpen = false } } }
-            .sheet(isPresented: $scanning) {
-                ScannerSheet { result in
-                    guard scanning, settingsOpen, scenePhase == .active else { return }
-                    scanning = false
-                    if let result { model.pair(code: result) }
-                }
-            }
-            .sheet(isPresented: $manual, onDismiss: { code = "" }) {
-                NavigationStack {
-                    Form {
-                        Section("粘贴 Mac 显示的完整长码") {
-                            TextEditor(text: $code).frame(minHeight: 160).font(.system(.caption, design: .monospaced))
-                                .textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()
-                                .onChange(of: code) { value in
-                                    if value.utf8.count > 2048 { code = String(value.prefix(2048)) }
-                                }
-                            Text("一次性长码五分钟有效，请勿分享。").font(.footnote)
-                        }
-                        Button("开始配对") { let submitted = code; code = ""; manual = false; model.pair(code: submitted) }
-                            .disabled(code.isEmpty)
-                    }
-                    .navigationTitle("长码配对").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { manual = false; code = "" } } }
-                }
-            }
-        }
+    private func remove(_ id: UUID) {
+        showPairingFeedback = false
+        model.revoke(id)
+        feedbackSource = model.connectedID.map(FeedbackSource.session) ?? .none
+    }
+    private var settingsStatus: String? {
+        if model.busy || showPairingFeedback { return model.message }
+        return connectionNotice
     }
 
-    @ViewBuilder private var deviceRows: some View {
-        Section("我的 Mac") {
-            if model.devices.isEmpty { Text("还没有配对的 Mac").foregroundStyle(.secondary) }
-            ForEach(Array(model.devices.enumerated()), id: \.element.id) { index, device in
-                VStack(alignment: .leading, spacing: 10) {
-                    Label("Mac \(index + 1)", systemImage: "laptopcomputer")
-                    if device.state == .paired {
-                        if model.connectedID == device.id {
-                            Text("已连接").foregroundStyle(.green)
-                            Button("发送连接测试") { model.sendTest() }.buttonStyle(.borderedProminent).disabled(voice.active)
-                            Text("在 Mac「手机」页查看次数。此按钮不会录音或操作其他 App。")
-                                .font(.caption).foregroundStyle(.secondary)
-                            Button("断开连接") { feedbackSource = .none; model.stop(); settingsOpen = false }
-                        } else { Button("连接") { connect(device.id) }.disabled(model.busy) }
-                    } else { Text("上次配对未完成或仍需清理").font(.caption).foregroundStyle(.secondary) }
-                    Button(device.state == .paired ? "移除配对" : "重试清理", role: .destructive) { model.revoke(device.id) }
-                }
-                // List 的默认按钮响应整行，连接和移除必须分别命中。
-                .buttonStyle(.borderless)
-                .padding(.vertical, 6)
-            }
+    private func openScanner(_ origin: ScanOrigin) {
+        guard scenePhase == .active, scan == nil, !model.busy, !voice.active else { return }
+        showPairingFeedback = false
+        scan = ScanRequest(origin: origin)
+    }
+    private func closeScanner() { scan = nil; cameraPermissionPending = false }
+
+    // 两个入口各自在当前页面上呈现同一个扫码流程，取消会回到打开它的位置。
+    private func scannerBinding(for origin: ScanOrigin) -> Binding<ScanRequest?> {
+        Binding(get: { scan?.origin == origin ? scan : nil }, set: { next in
+            if next == nil, scan?.origin == origin { closeScanner() }
+        })
+    }
+    private func scanSheet(_ request: ScanRequest) -> some View {
+        ScannerSheet(switchingFromMac: model.connectedID != nil, permissionPending: { pending in
+            guard scan?.id == request.id else { return }
+            if cameraPermissionPending && !pending { permissionReplied() }
+            cameraPermissionPending = pending
+        }) { result in
+            guard scan?.id == request.id else { return }
+            closeScanner()
+            if let result, request.origin != .settings || settingsOpen { submitPairing(result) }
         }
     }
+    private func submitPairing(_ result: String) {
+        guard scenePhase == .active, !model.busy, !voice.active else { return }
+        showPairingFeedback = true
+        model.pair(code: result)
+        feedbackSource = model.connectedID.map(FeedbackSource.session) ?? .none
+    }
+
 }
 #if DEBUG
 /// 本地界面检查入口：只读空的临时目录，不实例化钥匙串，不开启网络或相机。
