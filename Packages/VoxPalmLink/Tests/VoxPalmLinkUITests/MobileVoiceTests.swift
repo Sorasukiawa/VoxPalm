@@ -136,3 +136,14 @@ private final class GateProbe: @unchecked Sendable {
     #expect(gate.enqueue { lateEnqueued = true; return true } == nil)
     #expect(!lateEnqueued)
 }
+
+@Test @MainActor func 新连接清除上台Mac的结果并保留麦克风提示() throws {
+    let f = Fixture(), id = try f.start()
+    f.model.receive(VoiceFeedback(id: id, state: .busy))
+    #expect(f.model.message.contains("另一轮"))
+    f.model.connected()
+    #expect(f.model.message == MobileVoiceModel.idleMessage)
+    f.mic.permissionGranted = false
+    f.model.connected()
+    #expect(!f.model.microphoneAllowed && f.model.message.contains("系统设置"))
+}

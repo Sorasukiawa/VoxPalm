@@ -27,7 +27,10 @@ import VoxPalmLinkNetwork
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { managing = false } } }
             }.presentationDetents([.medium, .large])
         }
-        .onChange(of: model.connectedID) { _ in managing = false }
+        .onChange(of: model.connectedID) { id in
+            managing = false
+            if id != nil { voice.connected() }
+        }
         .tint(Color(red: 0.9, green: 0.31, blue: 0.28))
         .onChange(of: scenePhase) { phase in
             if phase != .active { voice.cancel() } else { voice.refreshPermission() }
