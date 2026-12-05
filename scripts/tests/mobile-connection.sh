@@ -24,6 +24,9 @@ wait_label() {
 xcrun simctl terminate "$id" "$app"
 xcrun simctl launch "$id" "$app"
 tap '连接 Mac'
+tap '扫码配对新 Mac'
+tap '取消'
+wait_label 'Mac 1，连接'
 tap 'Mac 1，连接'
 wait_label 'Mac 1'
 tap '设置'

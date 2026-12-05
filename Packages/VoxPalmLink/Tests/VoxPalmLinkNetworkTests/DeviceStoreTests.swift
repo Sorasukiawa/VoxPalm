@@ -121,6 +121,12 @@ private func temporaryDirectory() throws -> URL {
     try await eventually { host.ports[id] != nil }
     client.connect(id, endpoint: .hostPort(host: "127.0.0.1", port: try #require(host.ports[id])))
     try await eventually { client.connectedID == id }
+    let expired = try PairingInvitation(hostID: UUID(), now: .now.addingTimeInterval(-360))
+    for code in ["VOXPALM1:invalid", try expired.pairingCode()] {
+        client.pair(code: code)
+        #expect(client.connectedID == id && !client.busy)
+        #expect(client.devices.filter { $0.state == .paired }.map(\.id) == [id])
+    }
     client.sendTest(); try await eventually { host.testCount == 1 }
     hostRaw.failRemove = true; host.revoke(id)
     try await eventually { client.connectedID == nil }

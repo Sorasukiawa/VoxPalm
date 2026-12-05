@@ -12,6 +12,10 @@ import VoxPalmLinkNetwork
     let connectionNotice: String?
     let connect: (UUID) -> Void
     let settings: () -> Void
+    let keepPickerDuringPrompt: Bool
+    let scan: () -> Void
+    @Binding var showPairingFeedback: Bool
+    private var pairingFeedback: String? { showPairingFeedback ? model.message : nil }
     @State private var showingVoiceResult = true
     @State private var editing = false
     @State private var picker = DevicePickerTransition()
@@ -73,8 +77,10 @@ import VoxPalmLinkNetwork
         .onChange(of: model.connectedID) { _ in
             editing = false; showingVoiceResult = true
         }
-        .onChange(of: scenePhase) { if $0 != .active { resetPicker() } }
-        .onDisappear { resetPicker() }
+        .onChange(of: scenePhase) { phase in
+            if phase == .background || (phase == .inactive && !keepPickerDuringPrompt) { resetPicker() }
+        }
+        .onDisappear { if !keepPickerDuringPrompt { resetPicker() } }
     }
 
     private func setChoosing(_ value: Bool) {
@@ -102,47 +108,57 @@ import VoxPalmLinkNetwork
 
     private func deviceRows(maxHeight: CGFloat, edge: CGFloat) -> some View {
         let rows = model.devices.enumerated().filter { $0.element.state == .paired }
-        let height = max(1, CGFloat(rows.count)) * rowHeight
+        let height = CGFloat(rows.count + 1) * rowHeight
+        let leading = rows.isEmpty ? edge * 1.2 : edge * (typeSize.isAccessibilitySize ? 0.7 : 3.7)
         return ScrollView(.vertical, showsIndicators: height > maxHeight) {
             VStack(spacing: 0) {
-                if rows.isEmpty {
+                ForEach(rows, id: \.element.id) { index, device in
+                    let current = model.connectedID == device.id
                     Button {
-                        setChoosing(false); settings()
+                        setChoosing(false)
+                        if !current { connect(device.id) }
                     } label: {
-                        HStack { Label("配对新 Mac", systemImage: "plus.circle"); Spacer(); Image(systemName: "chevron.right") }
-                            .frame(minHeight: rowHeight).contentShape(Rectangle())
-                    }.accessibilityIdentifier("remote.pair")
-                } else {
-                    ForEach(rows, id: \.element.id) { index, device in
-                        let current = model.connectedID == device.id
-                        Button {
-                            setChoosing(false)
-                            if !current { connect(device.id) }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "laptopcomputer").font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(.black).frame(width: 23, height: 23)
-                                    .background(.white, in: RoundedRectangle(cornerRadius: 5))
-                                Text("Mac \(index + 1)").font(.body.weight(.medium))
-                                Spacer(minLength: 6)
-                                Text(current ? "已连接" : "连接").font(.subheadline)
-                                    .padding(.horizontal, 13).padding(.vertical, 6)
-                                    .background(Color(white: 0.16), in: Capsule())
-                            }.frame(height: rowHeight).contentShape(Rectangle())
-                        }
-                        .disabled(model.busy)
-                        .accessibilityLabel("Mac \(index + 1)，" + (current ? "已连接" : "连接"))
-                        .accessibilityIdentifier("remote.peer.\(index + 1)")
+                        HStack(spacing: 12) {
+                            Image(systemName: "laptopcomputer").font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.black).frame(width: 23, height: 23)
+                                .background(.white, in: RoundedRectangle(cornerRadius: 5))
+                            Text("Mac \(index + 1)").font(.body.weight(.medium))
+                            Spacer(minLength: 6)
+                            Text(current ? "已连接" : "连接").font(.subheadline)
+                                .padding(.horizontal, 13).padding(.vertical, 6)
+                                .background(Color(white: 0.16), in: Capsule())
+                        }.frame(height: rowHeight).contentShape(Rectangle())
                     }
+                    .disabled(model.busy)
+                    .accessibilityLabel("Mac \(index + 1)，" + (current ? "已连接" : "连接"))
+                    .accessibilityIdentifier("remote.peer.\(index + 1)")
                 }
+                scanRow(primary: rows.isEmpty)
             }
-            .padding(.leading, edge * (typeSize.isAccessibilitySize ? 0.7 : 3.7)).padding(.trailing, edge * 1.2)
+            .padding(.leading, leading).padding(.trailing, edge * 1.2)
         }
         .frame(height: min(height, maxHeight))
         .scrollDisabled(height <= maxHeight)
         .buttonStyle(RemoteToolbarPress())
         .padding(.bottom, min(18, rowHeight * 0.26))
         .accessibilityAction(.escape) { setChoosing(false) }
+    }
+
+    private func scanRow(primary: Bool) -> some View {
+        Button(action: scan) {
+            Label("扫码配对新 Mac", systemImage: "qrcode.viewfinder")
+                .font(primary ? .headline : .subheadline)
+                .foregroundStyle(primary ? .primary : .secondary)
+                .frame(maxWidth: .infinity, alignment: primary ? .center : .leading)
+                .frame(minHeight: rowHeight - 8)
+                .background {
+                    if primary { RemoteGlass(shape: Capsule()) }
+                }
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+        }
+        .disabled(model.busy || voice.active)
+        .accessibilityIdentifier("remote.pair")
     }
 
     private func header(side: CGFloat) -> some View {
@@ -183,8 +199,13 @@ import VoxPalmLinkNetwork
             RemoteGlass(shape: shape, isPad: true)
             TrackpadDots().opacity(choosing ? 0.35 : 1)
             if choosing {
-                Button { setChoosing(false) } label: { Color.clear.contentShape(Rectangle()) }
-                    .buttonStyle(.plain).accessibilityLabel("收起设备列表")
+                Button { setChoosing(false) } label: {
+                    ZStack {
+                        Color.clear
+                        if let pairingFeedback { hint(pairingFeedback) }
+                    }.contentShape(Rectangle())
+                }
+                    .buttonStyle(.plain).accessibilityLabel("收起设备列表").accessibilityValue(pairingFeedback ?? "")
             } else if inputBlocked {
                 Color.clear.accessibilityHidden(true)
             } else if model.connectedID == nil {
@@ -262,7 +283,7 @@ import VoxPalmLinkNetwork
                     EditingKeyControl(key: key, title: key.title, enabled: keysEnabled) { phase in
                         if phase == .down {
                             guard keysEnabled else { return }
-                            showingVoiceResult = false
+                            showPairingFeedback = false; showingVoiceResult = false
                         }
                         model.sendEditingKey(key, phase: phase == .up && !keysEnabled ? .cancel : phase)
                     }
@@ -286,11 +307,11 @@ import VoxPalmLinkNetwork
                     HoldToTalkButton(title: title, enabled: online && ![.finishing, .transcribing].contains(voice.phase),
                                      active: voice.active, begin: {
                                          guard !inputBlocked else { return }
-                                         showingVoiceResult = true; voice.begin()
+                                         showPairingFeedback = false; showingVoiceResult = true; voice.begin()
                                      },
                                      release: voice.release, cancel: { voice.cancel() })
                 } else {
-                    Button { showingVoiceResult = true; voice.requestPermission() } label: {
+                    Button { showPairingFeedback = false; showingVoiceResult = true; voice.requestPermission() } label: {
                         Circle().fill(Color.clear).contentShape(Circle())
                     }
                     .disabled(!online || voice.requestingPermission).accessibilityLabel(online ? "启用手机麦克风" : title)
@@ -299,6 +320,7 @@ import VoxPalmLinkNetwork
     }
 
     private var notice: String? {
+        if let pairingFeedback { return pairingFeedback }
         if model.connectedID == nil { return connectionNotice }
         if !showingVoiceResult, let message = model.editingFeedback?.message { return message }
         if showingVoiceResult && voice.message != MobileVoiceModel.idleMessage { return voice.message }
