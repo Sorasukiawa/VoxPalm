@@ -87,3 +87,44 @@ import VoxPalmEngine
     for _ in 0..<10 { await Task.yield() }
     #expect(f.session.state == .idle && f.transcriber.samples.isEmpty && f.inserted.isEmpty)
 }
+
+@Test(.timeLimit(.minutes(1))) @MainActor func 手机录音开始时预热Whisper并在结束后恢复预录状态() async throws {
+    var prepared = 0
+    let transcriber = RemoteTranscriber()
+    var settings = VoiceSession.Settings()
+    settings.minimumSeconds = 0.01
+    settings.transcriber = .whisper
+    settings.keepMicWarm = true
+    var dependencies = VoiceSession.Dependencies()
+    dependencies.currentTarget = { nil }
+    dependencies.makeTranscriber = { _, _ in transcriber }
+    dependencies.prepareWhisper = { _ in prepared += 1 }
+    dependencies.makePreview = { _, _, _ in nil }
+    dependencies.prepareDelivery = { _ in }
+    dependencies.inputDevices = { [] }
+    dependencies.insertText = { _, _, _ in (.inserted(appName: "假窗口"), nil) }
+    let emptyWav = FileManager.default.temporaryDirectory.appendingPathComponent("voxpalm-empty-\(UUID().uuidString).wav")
+    defer { try? FileManager.default.removeItem(at: emptyWav) }
+    let format = try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false))
+    _ = try AVAudioFile(forWriting: emptyWav, settings: format.settings)
+    let session = VoiceSession(settings: settings, dependencies: dependencies)
+    session.debugAudioFile = emptyWav
+    session.debugTranscriptFile = nil
+    let id = UUID()
+    #expect(session.beginRemoteAudio(id: id, sampleRate: 16_000))
+    #expect(prepared == 1)
+    #expect(session.appendRemoteAudio(id: id, pcm: Data(count: 1280)))
+    session.cancelRemoteAudio(id: id)
+    #expect(session.state == .idle)
+    // 手机语音结束后恢复预录：空闲期间收到的声音能重新进入预录环，并在下一次本机按键时被转写。
+    let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1600))
+    buffer.frameLength = 1600
+    for index in 0..<1600 { buffer.floatChannelData![0][index] = 0.25 }
+    session.received(buffer)
+    session.voiceArm(VoiceRequest())
+    session.voiceBegin(VoiceRequest())
+    session.voiceEnd()
+    try await eventually { session.state == .idle }
+    #expect(transcriber.samples.count == 1600)
+    #expect(prepared == 2)
+}

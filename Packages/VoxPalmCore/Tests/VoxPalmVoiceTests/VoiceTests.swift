@@ -622,3 +622,22 @@ func 手柄仍在线但输入法默认麦被外部改变时取消且不覆盖外
     while !cancelled { try await Task.sleep(for: .milliseconds(5)) }
     #expect(cancelled && deliveries == 0 && session.state == .idle)
 }
+
+@Test func 模型下载只允许HTTPS重定向且先结束再安装续体不挂死() async throws {
+    let https = URLRequest(url: URL(string: "https://cdn-lfs.huggingface.co/model.bin")!)
+    let http = URLRequest(url: URL(string: "http://mirror.example.com/model.bin")!)
+    let file = URLRequest(url: URL(string: "file:///tmp/model.bin")!)
+    #expect(WhisperDownload.allowedRedirect(https)?.url == https.url)
+    #expect(WhisperDownload.allowedRedirect(http) == nil)
+    #expect(WhisperDownload.allowedRedirect(file) == nil)
+
+    let delegate = WhisperDownload.FetchDelegate(sourceURL: https.url!, destination: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)) { _, _ in }
+    // 模拟并发取消在续体安装前先触发结束：install 必须立刻兑现错误而不是挂死。
+    delegate.finish(.failure(CancellationError()))
+    await #expect(throws: CancellationError.self) {
+        try await withCheckedThrowingContinuation { continuation in
+            let shouldResume = delegate.install(continuation)
+            #expect(!shouldResume)
+        }
+    }
+}

@@ -132,8 +132,12 @@ public enum WhisperDownload {
         }
     }
 
+    static func allowedRedirect(_ request: URLRequest) -> URLRequest? {
+        request.url?.scheme?.lowercased() == "https" ? request : nil
+    }
+
     private static func fetch(_ url: URL, to destination: URL, progress: @escaping @Sendable (Int64, Int64) -> Void) async throws {
-        let delegate = FetchDelegate(destination: destination, progress: progress)
+        let delegate = FetchDelegate(sourceURL: url, destination: destination, progress: progress)
         let configuration = URLSessionConfiguration.ephemeral
         // 连不上的来源（比如在中国大陆连 Hugging Face）20 秒没动静就换下一个
         configuration.timeoutIntervalForRequest = 20
@@ -142,24 +146,70 @@ public enum WhisperDownload {
         let task = resumeStore.take(url).map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: url)
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                delegate.continuation = continuation
-                task.resume()
+                if delegate.install(continuation) {
+                    task.resume()
+                }
             }
         } onCancel: {
             task.cancel { resumeStore.put($0, for: url) }
         }
     }
 
-    private final class FetchDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    final class FetchDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+        let sourceURL: URL
         let destination: URL
         let progress: @Sendable (Int64, Int64) -> Void
-        var continuation: CheckedContinuation<Void, Error>?
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Void, Error>?
+        private var finished = false
+        private var pendingResult: Result<Void, Error>?
         private var moveError: Error?
         private var lastReport = Date.distantPast
 
-        init(destination: URL, progress: @escaping @Sendable (Int64, Int64) -> Void) {
+        init(sourceURL: URL, destination: URL, progress: @escaping @Sendable (Int64, Int64) -> Void) {
+            self.sourceURL = sourceURL
             self.destination = destination
             self.progress = progress
+        }
+
+        /// 登记续体；若在此前已结束（例如并发取消），立刻兑现并返回 false，避免挂死。
+        func install(_ continuation: CheckedContinuation<Void, Error>) -> Bool {
+            lock.lock()
+            if finished, let result = pendingResult {
+                pendingResult = nil
+                lock.unlock()
+                continuation.resume(with: result)
+                return false
+            }
+            self.continuation = continuation
+            lock.unlock()
+            return true
+        }
+
+        func finish(_ result: Result<Void, Error>) {
+            lock.lock()
+            guard !finished else { lock.unlock(); return }
+            finished = true
+            let continuation = continuation
+            self.continuation = nil
+            if continuation == nil { pendingResult = result }
+            lock.unlock()
+            continuation?.resume(with: result)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            if let allowed = WhisperDownload.allowedRedirect(request) {
+                completionHandler(allowed)
+                return
+            }
+            lock.lock()
+            moveError = Failure.network("拒绝跳转到非 HTTPS 地址")
+            lock.unlock()
+            completionHandler(nil)
+            task.cancel()
         }
 
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
@@ -174,32 +224,41 @@ public enum WhisperDownload {
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
             // 系统给的临时文件回调一结束就删，要当场挪走
             if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                moveError = Failure.badStatus(http.statusCode, host: downloadTask.originalRequest?.url?.host ?? "下载地址")
+                lock.lock()
+                moveError = Failure.badStatus(http.statusCode, host: sourceURL.host ?? "下载地址")
+                lock.unlock()
                 return
             }
             do {
                 try? FileManager.default.removeItem(at: destination)
                 try FileManager.default.moveItem(at: location, to: destination)
             } catch {
+                lock.lock()
                 moveError = error
+                lock.unlock()
             }
         }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-            let continuation = continuation
-            self.continuation = nil
+            lock.lock()
+            let recordedMoveError = moveError
+            lock.unlock()
+            if let recordedMoveError {
+                finish(.failure(recordedMoveError))
+                return
+            }
             if let error = error as? URLError {
                 if error.code == .cancelled {
-                    continuation?.resume(throwing: CancellationError())
+                    finish(.failure(CancellationError()))
                     return
                 }
-                // 断在半路的留着断点，下次接着下
-                if let url = task.originalRequest?.url { WhisperDownload.resumeStore.put(error.downloadTaskResumeData, for: url) }
-                continuation?.resume(throwing: Failure.network(Self.describe(error, host: task.originalRequest?.url?.host)))
-            } else if let error = error ?? moveError {
-                continuation?.resume(throwing: error)
+                // 断在半路的留着断点，按原始下载地址存，避免重定向到 CDN 后重试找不到断点。
+                WhisperDownload.resumeStore.put(error.downloadTaskResumeData, for: sourceURL)
+                finish(.failure(Failure.network(Self.describe(error, host: sourceURL.host))))
+            } else if let error {
+                finish(.failure(error))
             } else {
-                continuation?.resume()
+                finish(.success(()))
             }
         }
 
