@@ -650,11 +650,16 @@ func 手柄仍在线但输入法默认麦被外部改变时取消且不覆盖外
     defer { urlSession.invalidateAndCancel() }
     let limitedURL = URL(string: "https://cdn-lfs.huggingface.co/oversized-\(UUID().uuidString).bin")!
     let task = urlSession.downloadTask(with: limitedURL)
+    let (_, limitedToken) = WhisperDownload.resumeStore.begin(limitedURL)
     let limited = WhisperDownload.FetchDelegate(sourceURL: limitedURL,
                                                 destination: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
-                                                expectedBytes: 100) { _, _ in }
-    WhisperDownload.resumeStore.put(Data([1, 2, 3]), for: limitedURL)
+                                                expectedBytes: 100,
+                                                resumeToken: limitedToken) { _, _ in }
+    WhisperDownload.resumeStore.put(Data([1, 2, 3]), for: limitedURL, token: limitedToken)
     limited.urlSession(urlSession, downloadTask: task, didWriteData: 101, totalBytesWritten: 101, totalBytesExpectedToWrite: -1)
+    #expect(WhisperDownload.resumeStore.take(limitedURL) == nil)
+    // 超限作废后，同代次晚到的取消回调也不得重新写入断点。
+    WhisperDownload.resumeStore.put(Data([9, 9]), for: limitedURL, token: limitedToken)
     #expect(WhisperDownload.resumeStore.take(limitedURL) == nil)
     #expect(task.state == .canceling || task.state == .completed)
     limited.urlSession(urlSession, task: task, didCompleteWithError: URLError(.cancelled))
@@ -669,4 +674,93 @@ func 手柄仍在线但输入法默认麦被外部改变时取消且不覆盖外
     } catch {
         Issue.record("预期 Failure.corrupted，实际收到：\(error)")
     }
+
+    // 校验 didFinishDownloadingTo 移动失败走 recordedMoveError 分支时，同样按代次作废断点。
+    let moveURL = URL(string: "https://cdn-lfs.huggingface.co/movefail-\(UUID().uuidString).bin")!
+    let moveTask = urlSession.downloadTask(with: moveURL)
+    let (_, moveToken) = WhisperDownload.resumeStore.begin(moveURL)
+    WhisperDownload.resumeStore.put(Data([4, 5]), for: moveURL, token: moveToken)
+    let moveDelegate = WhisperDownload.FetchDelegate(sourceURL: moveURL,
+                                                     destination: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+                                                     expectedBytes: 100,
+                                                     resumeToken: moveToken) { _, _ in }
+    moveDelegate.urlSession(urlSession, downloadTask: moveTask,
+                            didFinishDownloadingTo: FileManager.default.temporaryDirectory.appendingPathComponent("missing-\(UUID().uuidString)"))
+    moveDelegate.urlSession(urlSession, task: moveTask, didCompleteWithError: nil)
+    #expect(WhisperDownload.resumeStore.take(moveURL) == nil)
+    WhisperDownload.resumeStore.put(Data([6, 7]), for: moveURL, token: moveToken)
+    #expect(WhisperDownload.resumeStore.take(moveURL) == nil)
+}
+
+@Test func 模型下载断点按代次隔离旧取消回调不覆盖或抹掉新断点() {
+    let store = WhisperDownload.ResumeStore()
+    let url = URL(string: "https://huggingface.co/voxpalm/test-\(UUID().uuidString).bin")!
+    let (initial, firstToken) = store.begin(url)
+    #expect(initial == nil)
+    // 模拟第一轮取消回调还没落地，用户已立刻开始第二轮下载。
+    let (secondInitial, secondToken) = store.begin(url)
+    #expect(secondInitial == nil && secondToken != firstToken)
+    // 第一轮晚到的续传数据或 nil 不得影响第二轮。
+    store.put(Data([1, 2]), for: url, token: firstToken)
+    #expect(store.take(url) == nil)
+    store.put(Data([3, 4]), for: url, token: secondToken)
+    store.put(nil, for: url, token: firstToken)
+    store.put(nil, for: url, token: secondToken)
+    store.put(Data([5, 6]), for: url, token: firstToken)
+    let (resumed, thirdToken) = store.begin(url)
+    #expect(resumed == Data([3, 4]) && thirdToken != secondToken)
+    // 主动失效后，当前代次晚到的回调也不得写回损坏断点。
+    store.invalidate(url, token: thirdToken)
+    store.put(Data([7, 8]), for: url, token: thirdToken)
+    #expect(store.take(url) == nil)
+}
+
+@Test func 旧下载校验失败不作废并发新下载的断点() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("voxpalm-resume-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = WhisperModel(id: "resume-\(UUID().uuidString)", title: "测试", summary: "", bytes: 3,
+                             sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    let source = try #require(model.sources.first)
+    final class State: @unchecked Sendable {
+        private let lock = NSLock()
+        private var tokenA: UInt64 = 0
+        private var tokenB: UInt64 = 0
+        private var startedB = false
+
+        func recordA(_ token: UInt64) { lock.withLock { tokenA = token } }
+        func beginBOnce() -> Bool {
+            lock.withLock {
+                guard !startedB else { return false }
+                startedB = true
+                return true
+            }
+        }
+        func recordB(_ token: UInt64) { lock.withLock { tokenB = token } }
+        func tokens() -> (UInt64, UInt64) { lock.withLock { (tokenA, tokenB) } }
+    }
+    let state = State()
+    await #expect(throws: WhisperDownload.Failure.self) {
+        try await WhisperDownload.run(model, directory: directory, fetch: { url, partial, _ in
+            guard url == source else { throw WhisperDownload.Failure.corrupted }
+            let (_, tokenA) = WhisperDownload.resumeStore.begin(url)
+            state.recordA(tokenA)
+            // 写入与预期字节数相同的 3 字节错误内容，确保真实走到 SHA-256 校验失败路径。
+            try Data("abd".utf8).write(to: partial)
+            // 模拟 FetchDelegate 下载收尾时按 A 的代次作废自身断点。
+            WhisperDownload.resumeStore.invalidate(url, token: tokenA)
+        }, progress: { progress in
+            guard progress == .verifying, state.beginBOnce() else { return }
+            // 在 A 校验 SHA-256 期间，并发下载 B 开始并保存了合法断点。
+            let (_, tokenB) = WhisperDownload.resumeStore.begin(source)
+            state.recordB(tokenB)
+            WhisperDownload.resumeStore.put(Data("B断点1".utf8), for: source, token: tokenB)
+        })
+    }
+    let (tokenA, tokenB) = state.tokens()
+    // A 校验失败后，B 的已有断点必须完整保留，且 B 仍能用自己的代次继续写入新断点。
+    #expect(WhisperDownload.resumeStore.take(source) == Data("B断点1".utf8))
+    WhisperDownload.resumeStore.put(Data("B断点2".utf8), for: source, token: tokenB)
+    WhisperDownload.resumeStore.put(Data("A迟到断点".utf8), for: source, token: tokenA)
+    #expect(WhisperDownload.resumeStore.take(source) == Data("B断点2".utf8))
 }
