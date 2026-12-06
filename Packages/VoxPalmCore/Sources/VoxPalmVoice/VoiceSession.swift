@@ -108,8 +108,20 @@ public final class VoiceSession: VoiceActionHandler {
 
     public private(set) var state: State = .idle {
         didSet {
-            if state == .idle { lock.lock(); remoteAudioID = nil; lock.unlock() }
+            let endedRemote: Bool
+            if state == .idle {
+                lock.lock()
+                endedRemote = remoteAudioID != nil
+                remoteAudioID = nil
+                lock.unlock()
+            } else {
+                endedRemote = false
+            }
             if state != oldValue { onStateChange?(state) }
+            if endedRemote, state == .idle, resumeWarmAfterRemote {
+                resumeWarmAfterRemote = false
+                applyWarm()
+            }
         }
     }
 
@@ -122,6 +134,8 @@ public final class VoiceSession: VoiceActionHandler {
     /// 手机流从独立入口交付；本机音频回调必须忽略这段会话。
     private var remoteAudioID: UUID?
     private var remoteSampleRate: Double = 0
+    /// 手机语音暂停了本机麦克风预热时，回到空闲后再恢复，避免影响下一次本机按键预录。
+    private var resumeWarmAfterRemote = false
     /// 诊断日志：录音用的哪个设备、每半秒的音量（只记数字，不记内容），查「声音录不进来」用
     private let logger = Logger(subsystem: "com.sorasukiawa.VoxPalm", category: "voice")
     private let lock = NSLock()
@@ -157,6 +171,7 @@ public final class VoiceSession: VoiceActionHandler {
         var limits = VoiceLimits()
         var currentTarget: @MainActor () -> TextTarget? = { TextTarget.current() }
         var makeTranscriber: (TranscriberChoice, WhisperSettings) throws -> Transcriber = { try TranscriberFactory.make($0, whisper: $1) }
+        var prepareWhisper: (WhisperSettings) -> Void = WhisperTranscriber.prepare
         var makePreview: (TranscriberChoice, Locale, @escaping (String) -> Void) -> LivePreview? = { TranscriberFactory.makePreview($0, locale: $1, onPartial: $2) }
         var canPostInputMethodKey: () -> Bool = { KeyPoster.canPost }
         var beginInputMethod: (InputMethodKey) -> Void = InputMethodBridge.begin
@@ -242,7 +257,7 @@ public final class VoiceSession: VoiceActionHandler {
                 return
             }
             if let file = debugAudioFile { startDebugFeed(file) }
-            if TranscriberFactory.usesWhisper(settings.transcriber) { WhisperTranscriber.prepare(settings: settings.whisper) }
+            if TranscriberFactory.usesWhisper(settings.transcriber) { dependencies.prepareWhisper(settings.whisper) }
         case .inputMethod:
             guard switchDefaultInput() else {
                 restoreDefaultInput(after: 0)
@@ -317,14 +332,18 @@ public final class VoiceSession: VoiceActionHandler {
     /// 调用方必须已验证设备、流 ID、序号和结束包。这里不访问本机麦克风或外部输入法。
     @MainActor @discardableResult public func beginRemoteAudio(id: UUID, sampleRate: UInt32) -> Bool {
         guard settings.mode == .builtIn, canStartVoice, [16_000, 48_000].contains(sampleRate) else { return false }
-        invalidatePendingWork(); capture.stop()
+        invalidatePendingWork()
         request = VoiceRequest(sendReturn: false)
         target = dependencies.currentTarget()
         lock.lock()
+        let wasWarmActive = settings.keepMicWarm && !usesExternalInput && warmDuration != nil && !warmSuspended
         remoteAudioID = id; remoteSampleRate = Double(sampleRate)
         recording = RecordingBuffer(limits: dependencies.limits); recordingID = generation
         ring.removeAll(); warmSuspended = true; collecting = true
         lock.unlock()
+        resumeWarmAfterRemote = wasWarmActive
+        capture.stop()
+        if TranscriberFactory.usesWhisper(settings.transcriber) { dependencies.prepareWhisper(settings.whisper) }
         let token = generation
         state = .listening
         guard generation == token, activeRemoteAudioID == id, state == .listening else { return false }
@@ -838,6 +857,7 @@ public final class VoiceSession: VoiceActionHandler {
     }
 
     private func settingsChanged(from old: Settings) {
+        resumeWarmAfterRemote = false
         cancel(using: old)
         if old.micUID != settings.micUID || old.mode != settings.mode {
             capture.stop()
@@ -857,6 +877,7 @@ public final class VoiceSession: VoiceActionHandler {
         if settings.keepMicWarm, settings.mode == .builtIn, !usesExternalInput {
             if !startCaptureIfNeeded() {
                 lock.lock()
+                warmDuration = nil
                 ring.removeAll()
                 lock.unlock()
             }

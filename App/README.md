@@ -70,7 +70,7 @@ whisper.cpp 的模型：
 从一条用户操作读代码：
 
 - **按键出字**。从 `ButtonEngine.handle` 看设备事件怎样变成手势和动作，再看 `VoiceSession.voiceArm/voiceBegin/voiceEnd` 怎样收音、转写。最后看 `TextDelivery.insert` 的焦点检查和 `TextInserter` 的粘贴或逐字输入。界面通过 `AppModel.wireCallbacks` 接收状态和结果。
-- **手机说话**。从 `MobilePairingView` 和 `MobileVoiceModel` 跟到 `ClientPairingModel`。Mac 的 `HostPairingModel` 把已认证设备的音频交给 `PhoneVoiceCoordinator`，再进入同一个 `VoiceSession`。`phone-devices.json` 保存设备目录，配对密钥存在系统钥匙串。[配对、重连与验收](../docs/手机配对界面.md)
+- **手机说话**。从 `MobilePairingView`（根容器）、`MobileRemoteView`（遥控器首页）、`MobileSettingsView`（设置与配对）和 `MobileVoiceModel` 跟到 `ClientPairingModel`。Mac 的 `HostPairingModel` 把已认证设备的音频交给 `PhoneVoiceCoordinator`，再进入同一个 `VoiceSession`；触控板和编辑键分别交给 `PhoneTrackpad` 和 `PhoneEditingKeys`。`phone-devices.json` 保存设备目录，配对密钥存在系统钥匙串。[配对、重连与验收](../docs/手机配对界面.md)
 - **改键并重新打开**。引导页和按键页共用 `AIProgrammingPreset`。修改经 `AppModel.update` 同步到运行中的引擎和 `AppConfigStore`；退出前 `flushConfig` 写完待保存内容，下次启动由 `AppConfig.load` 读回。
 
 核心库的单元测试：
@@ -81,12 +81,12 @@ cd Packages/VoxPalmCore && swift test
 
 在仓库根目录运行 `bash scripts/check.sh`，可检查打包脚本、手机通信、核心库、探针、Mac App 的配置与手机语音集成、iOS 模拟器编译和探针参数。默认使用 2 个编译任务，`SWIFT_JOBS` 可调整；脚本强制使用开源构建，不启动正常 App 或接管真实设备。GitHub Actions 使用同一入口，另做临时签名的通用版打包；自动检查通过不等于完成设备和系统版本兼容性验收。
 
-已验证的工具链（2026-10-24，`de5bfb3`，两边 `bash scripts/check.sh` 都通过，核心库 89、探针 8、App 11 项测试）：
+已验证的工具链基线：
 
 | 环境 | Xcode | Swift |
 |---|---|---|
 | GitHub Actions `macos-26`（镜像 `macos-26-arm64` 20261013.0424.1） | 26.6（17F113） | 6.3.3 |
-| 本机 macOS 27 | 27.1（27A9275） | 6.4 |
+| 本机 macOS 27.2.1 | 27.2（27B52） | 6.4.2 |
 
 云端通用版打包时链接器会对 `whisper.framework` 报 `ignoring unexpected dylib file` 警告，不影响打包和验签。本机复现云端检查：
 

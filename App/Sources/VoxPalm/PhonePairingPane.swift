@@ -108,8 +108,41 @@ private struct PhonePairingContent: View {
             Hint("手机按住说话会使用手机麦克风，送到这台 Mac 内置转写并按输入目标检查贴字，不自动按回车。要移动鼠标或使用撤销、复制、粘贴、退格和回车，请为该手机打开「触控板与编辑键」，并允许掌声使用辅助功能。断开后需重新开启。每次打开掌声，手机连接默认关闭。")
         }
         .onDisappear { model.cancelPairing() }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { _ in model.cancelPairing() }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in model.setEnabled(false) }
+        .background(WindowCloseObserver { model.cancelPairing() })
+    }
+}
+
+/// 仅监听宿主设置窗口自身的关闭事件，避免菜单栏面板或提示气泡关闭时误取消正在展示的配对码。
+struct WindowCloseObserver: NSViewRepresentable {
+    let onClose: @MainActor () -> Void
+
+    func makeNSView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.onClose = onClose
+        return view
+    }
+    func updateNSView(_ view: ObserverView, context: Context) { view.onClose = onClose }
+    static func dismantleNSView(_ view: ObserverView, coordinator: ()) { view.stop() }
+
+    final class ObserverView: NSView {
+        var onClose: (@MainActor () -> Void)?
+        private var token: NSObjectProtocol?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard let window else { return }
+            token = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.onClose?() }
+            }
+        }
+        func stop() {
+            if let token { NotificationCenter.default.removeObserver(token) }
+            token = nil
+        }
+        deinit {
+            if let token { NotificationCenter.default.removeObserver(token) }
+        }
     }
 }
 

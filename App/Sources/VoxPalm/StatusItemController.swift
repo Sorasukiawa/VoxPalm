@@ -18,6 +18,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private var animation: Timer?
     private let started = Date()
     private var tipWork: DispatchWorkItem?
+    /// 提示气泡正在收起，期间新提示延后到收完再显示，避免旧关闭回调清空新内容。
+    private var tipClosing = false
+    private var pendingTip: (text: String, title: String?, seconds: Double)?
     /// 面板正在收起（收起动画还没走完，这时 isShown 仍然是 true）
     private var closing = false
     /// 把面板关掉的那次按压（按在图标上，transient 面板一按下就收起）是什么时候按下的：这次按压松手时别再打开
@@ -36,6 +39,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         popover.delegate = self
         tip.behavior = .transient
         tip.animates = true
+        tip.delegate = self
         refresh()
         observe()
     }
@@ -96,6 +100,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private func open() {
         closing = false
         guard let button = item.button else { return }
+        pendingTip = nil
+        tipWork?.cancel()
         tip.performClose(nil)
         model.panelVisible = true
         Self.loadPanel(into: popover, model: model)
@@ -110,6 +116,11 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     func popoverWillClose(_ notification: Notification) {
+        if notification.object as? NSPopover === tip {
+            tipClosing = true
+            return
+        }
+        guard notification.object as? NSPopover === popover else { return }
         panelLog.info("面板收起：鼠标\(NSEvent.pressedMouseButtons & 1 != 0 ? "按着" : "松着", privacy: .public) \(Self.describe(NSEvent.mouseLocation), privacy: .public)，原因 \(String(describing: notification.userInfo?[NSPopover.closeReasonUserInfoKey] ?? "-"), privacy: .public)")
         closing = true
         if NSEvent.pressedMouseButtons & 1 != 0, let frame = iconFrameOnScreen, frame.contains(NSEvent.mouseLocation) {
@@ -118,6 +129,19 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        if notification.object as? NSPopover === tip {
+            tipClosing = false
+            tip.contentViewController = nil
+            if pendingTip != nil {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.tipClosing, !self.popover.isShown, let next = self.pendingTip else { return }
+                    self.pendingTip = nil
+                    self.showTip(next.text, title: next.title, seconds: next.seconds)
+                }
+            }
+            return
+        }
+        guard notification.object as? NSPopover === popover else { return }
         panelLog.info("面板收完\(self.reopenAfterClose ? "，马上再打开" : "", privacy: .public)")
         closing = false
         model.panelVisible = false
@@ -216,6 +240,11 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     func showTip(_ text: String, title: String? = nil, seconds: Double) {
         guard let button = item.button else { return }
         tipWork?.cancel()
+        if tipClosing {
+            pendingTip = (text, title, seconds)
+            return
+        }
+        pendingTip = nil
         let symbol = title != nil ? nil : (model.isPaused ? "pause.circle.fill" : "play.circle.fill")
         tip.contentViewController = NSHostingController(rootView: TipView(title: title, text: text, symbol: symbol))
         if !tip.isShown { tip.show(relativeTo: button.bounds, of: button, preferredEdge: .minY) }

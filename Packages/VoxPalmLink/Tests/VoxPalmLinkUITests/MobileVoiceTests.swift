@@ -178,3 +178,51 @@ private final class GateProbe: @unchecked Sendable {
     let up = press.accepts(.up)
     #expect(up)
 }
+
+@Test func 手动配对码按UTF8字节安全截断多字节文本() {
+    let ascii = String(repeating: "A", count: 2100)
+    let clampedASCII = PairingCodeInput.truncateUTF8(ascii, maxBytes: 2048)
+    #expect(clampedASCII.utf8.count == 2048 && clampedASCII.count == 2048)
+
+    let chinese = String(repeating: "测", count: 800) // 2400 UTF-8 字节
+    let clampedChinese = PairingCodeInput.truncateUTF8(chinese, maxBytes: 2048)
+    #expect(clampedChinese.utf8.count == 2046 && clampedChinese.count == 682)
+
+    let fourByte = String(repeating: "𝄞", count: 520) // 每个 4 字节，共 2080 字节
+    let clampedFourByte = PairingCodeInput.truncateUTF8(fourByte, maxBytes: 2048)
+    #expect(clampedFourByte.utf8.count == 2048 && clampedFourByte.count == 512)
+
+    #expect(PairingCodeInput.truncateUTF8("VOXPALM1:abc", maxBytes: 2048) == "VOXPALM1:abc")
+}
+
+@Test @MainActor func 授权回调早于或晚于失活都保留宽限且持续失活仍断开() {
+    let f = Fixture()
+    f.mic.permissionGranted = false
+    f.model.refreshPermission()
+    var policy = PermissionGracePolicy()
+    let t0 = ContinuousClock.now
+
+    // 场景 1：授权回调晚于 .inactive（弹窗期间进入 .inactive，再收到回复）
+    var replyAction: PermissionGracePolicy.Action = .none
+    f.model.requestPermission { replyAction = policy.recordReply(isInactive: true, now: t0) }
+    #expect(f.model.requestingPermission)
+    #expect(policy.handleInactive(promptActive: f.model.requestingPermission, now: t0) == .none)
+    f.mic.permissionGranted = true
+    f.mic.permissions?(true)
+    #expect(!f.model.requestingPermission)
+    #expect(replyAction == .scheduleCheck)
+    // 200ms 后若已回到 .active 则保持连接，若仍停在 .inactive 则断开。
+    #expect(!policy.shouldDisconnectAfterDelay(isInactive: false, promptActive: false))
+    #expect(policy.shouldDisconnectAfterDelay(isInactive: true, promptActive: false))
+
+    // 场景 2：授权回调早于 .inactive（在 1 秒窗口内短时失活）
+    var early = PermissionGracePolicy()
+    #expect(early.recordReply(isInactive: false, now: t0) == .none)
+    #expect(early.handleInactive(promptActive: false, now: t0.advanced(by: .milliseconds(300))) == .scheduleCheck)
+    // 超出 1 秒宽限窗口或进入后台重置后，再次失活必须立刻断开。
+    #expect(early.handleInactive(promptActive: false, now: t0.advanced(by: .milliseconds(1100))) == .disconnect)
+    early.resetForBackground()
+    // 后台迟到的授权回调不得重新写入已重置的宽限时间戳。
+    #expect(early.recordReply(isInactive: false, isBackground: true, now: t0.advanced(by: .milliseconds(50))) == .none)
+    #expect(early.handleInactive(promptActive: false, now: t0.advanced(by: .milliseconds(100))) == .disconnect)
+}

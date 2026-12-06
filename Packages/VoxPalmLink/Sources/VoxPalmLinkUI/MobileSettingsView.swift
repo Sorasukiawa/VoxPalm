@@ -1,3 +1,21 @@
+import Foundation
+
+/// 按 UTF-8 字节上限截断，避免多字节字符触发 `.prefix(maxBytes)` 后仍然超限。
+enum PairingCodeInput {
+    static func truncateUTF8(_ value: String, maxBytes: Int = 2048) -> String {
+        guard value.utf8.count > maxBytes else { return value }
+        var bytes = 0
+        var end = value.startIndex
+        for index in value.indices {
+            let count = value[index].utf8.count
+            guard bytes + count <= maxBytes else { break }
+            bytes += count
+            end = value.index(after: index)
+        }
+        return String(value[..<end])
+    }
+}
+
 #if os(iOS)
 import AVFoundation
 import SwiftUI
@@ -225,7 +243,8 @@ private struct ManualPairingCodeView: View {
                     TextEditor(text: $code).frame(minHeight: 150).font(.system(.callout, design: .monospaced))
                         .textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()
                         .onChange(of: code) { value in
-                            if value.utf8.count > 2048 { code = String(value.prefix(2048)) }
+                            let clamped = PairingCodeInput.truncateUTF8(value, maxBytes: 2048)
+                            if clamped != value { code = clamped }
                         }
                 } header: { Text("粘贴 Mac 显示的完整长码") } footer: {
                     Text(switchingFromMac ? "有效配对码会结束当前连接并开始新配对。" : "配对码五分钟内有效，请勿分享。")

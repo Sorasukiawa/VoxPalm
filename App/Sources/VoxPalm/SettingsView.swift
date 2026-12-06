@@ -113,7 +113,7 @@ struct SettingsView: View {
     }
 }
 
-/// 左边栏：六页，选中的底色滑过去；「权限」缺几个就挂几的角标；最下面是监听状态和开关。
+/// 左边栏：七页，选中的底色滑过去；「权限」缺几个就挂几的角标；最下面是监听状态和开关。
 private struct SettingsSidebar: View {
     @Environment(AppModel.self) private var model
     @Environment(SettingsNavigation.self) private var navigation

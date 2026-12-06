@@ -622,3 +622,51 @@ func 手柄仍在线但输入法默认麦被外部改变时取消且不覆盖外
     while !cancelled { try await Task.sleep(for: .milliseconds(5)) }
     #expect(cancelled && deliveries == 0 && session.state == .idle)
 }
+
+@Test func 模型下载只允许HTTPS重定向超限即拦截且先结束再安装续体不挂死() async throws {
+    let https = URLRequest(url: URL(string: "https://cdn-lfs.huggingface.co/model.bin")!)
+    let http = URLRequest(url: URL(string: "http://mirror.example.com/model.bin")!)
+    let file = URLRequest(url: URL(string: "file:///tmp/model.bin")!)
+    #expect(WhisperDownload.allowedRedirect(https)?.url == https.url)
+    #expect(WhisperDownload.allowedRedirect(http) == nil)
+    #expect(WhisperDownload.allowedRedirect(file) == nil)
+    #expect(!WhisperDownload.exceedsLimit(written: 100, expectedToWrite: 100, maxBytes: 100))
+    #expect(!WhisperDownload.exceedsLimit(written: 50, expectedToWrite: -1, maxBytes: 100))
+    #expect(WhisperDownload.exceedsLimit(written: 101, expectedToWrite: -1, maxBytes: 100))
+    #expect(WhisperDownload.exceedsLimit(written: 10, expectedToWrite: 101, maxBytes: 100))
+
+    let delegate = WhisperDownload.FetchDelegate(sourceURL: https.url!, destination: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)) { _, _ in }
+    // 模拟并发取消在续体安装前先触发结束：install 必须立刻兑现错误而不是挂死。
+    delegate.finish(.failure(CancellationError()))
+    await #expect(throws: CancellationError.self) {
+        try await withCheckedThrowingContinuation { continuation in
+            let shouldResume = delegate.install(continuation)
+            #expect(!shouldResume)
+        }
+    }
+
+    // 实际驱动下载回调超限路径：必须取消任务、清空断点并回报 Failure.corrupted（而非普通取消）。
+    let urlSession = URLSession(configuration: .ephemeral)
+    defer { urlSession.invalidateAndCancel() }
+    let limitedURL = URL(string: "https://cdn-lfs.huggingface.co/oversized-\(UUID().uuidString).bin")!
+    let task = urlSession.downloadTask(with: limitedURL)
+    let limited = WhisperDownload.FetchDelegate(sourceURL: limitedURL,
+                                                destination: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+                                                expectedBytes: 100) { _, _ in }
+    WhisperDownload.resumeStore.put(Data([1, 2, 3]), for: limitedURL)
+    limited.urlSession(urlSession, downloadTask: task, didWriteData: 101, totalBytesWritten: 101, totalBytesExpectedToWrite: -1)
+    #expect(WhisperDownload.resumeStore.take(limitedURL) == nil)
+    #expect(task.state == .canceling || task.state == .completed)
+    limited.urlSession(urlSession, task: task, didCompleteWithError: URLError(.cancelled))
+    do {
+        try await withCheckedThrowingContinuation { continuation in
+            let shouldResume = limited.install(continuation)
+            #expect(!shouldResume)
+        }
+        Issue.record("下载超限时必须以 Failure.corrupted 结束")
+    } catch WhisperDownload.Failure.corrupted {
+        // 预期结果
+    } catch {
+        Issue.record("预期 Failure.corrupted，实际收到：\(error)")
+    }
+}

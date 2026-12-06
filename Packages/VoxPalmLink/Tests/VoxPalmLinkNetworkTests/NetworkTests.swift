@@ -106,6 +106,9 @@ import VoxPalmLink
     let code = try invitation.pairingCode()
     let decoded = try PairingInvitation(code: code, now: now)
     #expect(decoded.serviceName == invitation.serviceName)
+    // 手机系统时钟比 Mac 慢数十秒时仍可正常扫码，但明显超限的未来时间戳仍拒绝。
+    #expect(try PairingInvitation(code: code, now: now.addingTimeInterval(-30)).serviceName == invitation.serviceName)
+    #expect(throws: SecureLinkError.expired) { try PairingInvitation(code: code, now: now.addingTimeInterval(-61)) }
     #expect(throws: SecureLinkError.expired) { try PairingInvitation(code: code, now: now.addingTimeInterval(301)) }
     #expect(throws: SecureLinkError.invalidCode) { try PairingInvitation(code: String(repeating: "x", count: 2049)) }
     #expect(!String(describing: invitation).contains(code))
