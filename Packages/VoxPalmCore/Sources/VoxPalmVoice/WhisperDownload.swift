@@ -62,8 +62,8 @@ public enum WhisperDownload {
                 try Task.checkCancellation()
                 progress(.verifying)
                 guard try matches(partial, model) else {
-                    // 下坏的文件不留断点，换个来源从头下
-                    resumeStore.take(source)
+                    // 下坏的文件不留断点，推进代次并丢弃旧续传数据，换个来源从头下
+                    resumeStore.invalidate(source)
                     throw Failure.corrupted
                 }
                 try Task.checkCancellation()
@@ -119,11 +119,41 @@ public enum WhisperDownload {
     final class ResumeStore: @unchecked Sendable {
         private let lock = NSLock()
         private var data: [URL: Data] = [:]
+        private var generations: [URL: UInt64] = [:]
 
-        func put(_ value: Data?, for url: URL) {
+        /// 开始新一轮下载：推进该地址的代次并取出上一轮留下的续传数据。
+        /// 旧下载晚到的取消或出错回调带着旧代次写入时会被忽略，不能覆盖或抹掉新一轮断点。
+        func begin(_ url: URL) -> (data: Data?, token: UInt64) {
             lock.lock()
+            defer { lock.unlock() }
+            let token = (generations[url] ?? 0) &+ 1
+            generations[url] = token
+            return (data.removeValue(forKey: url), token)
+        }
+
+        /// 只有调用方仍属于当前代次且确实有续传数据时才写入；传 nil 不会擦除已有断点。
+        func put(_ value: Data?, for url: URL, token: UInt64) {
+            lock.lock()
+            defer { lock.unlock() }
+            guard generations[url] == token, let value else { return }
             data[url] = value
-            lock.unlock()
+        }
+
+        /// 校验失败时作废当前断点并推进代次，阻止旧取消回调事后写回损坏断点。
+        func invalidate(_ url: URL) {
+            lock.lock()
+            defer { lock.unlock() }
+            generations[url] = (generations[url] ?? 0) &+ 1
+            data.removeValue(forKey: url)
+        }
+
+        /// 仅当仍为同一轮下载时作废断点（如传输超限或下载完成后清理旧取消回调）。
+        func invalidate(_ url: URL, token: UInt64) {
+            lock.lock()
+            defer { lock.unlock() }
+            guard generations[url] == token else { return }
+            generations[url] = token &+ 1
+            data.removeValue(forKey: url)
         }
 
         @discardableResult
@@ -144,13 +174,15 @@ public enum WhisperDownload {
 
     private static func fetch(_ url: URL, to destination: URL, expectedBytes: Int64,
                               progress: @escaping @Sendable (Int64, Int64) -> Void) async throws {
-        let delegate = FetchDelegate(sourceURL: url, destination: destination, expectedBytes: expectedBytes, progress: progress)
+        let (resumeData, token) = resumeStore.begin(url)
+        let delegate = FetchDelegate(sourceURL: url, destination: destination, expectedBytes: expectedBytes,
+                                     resumeToken: token, progress: progress)
         let configuration = URLSessionConfiguration.ephemeral
         // 连不上的来源（比如在中国大陆连 Hugging Face）20 秒没动静就换下一个
         configuration.timeoutIntervalForRequest = 20
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
-        let task = resumeStore.take(url).map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: url)
+        let task = resumeData.map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: url)
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 if delegate.install(continuation) {
@@ -158,7 +190,7 @@ public enum WhisperDownload {
                 }
             }
         } onCancel: {
-            task.cancel { resumeStore.put($0, for: url) }
+            task.cancel { resumeStore.put($0, for: url, token: token) }
         }
     }
 
@@ -166,6 +198,7 @@ public enum WhisperDownload {
         let sourceURL: URL
         let destination: URL
         let expectedBytes: Int64
+        let resumeToken: UInt64
         let progress: @Sendable (Int64, Int64) -> Void
         private let lock = NSLock()
         private var continuation: CheckedContinuation<Void, Error>?
@@ -174,10 +207,12 @@ public enum WhisperDownload {
         private var moveError: Error?
         private var lastReport = Date.distantPast
 
-        init(sourceURL: URL, destination: URL, expectedBytes: Int64 = .max, progress: @escaping @Sendable (Int64, Int64) -> Void) {
+        init(sourceURL: URL, destination: URL, expectedBytes: Int64 = .max, resumeToken: UInt64 = 0,
+             progress: @escaping @Sendable (Int64, Int64) -> Void) {
             self.sourceURL = sourceURL
             self.destination = destination
             self.expectedBytes = expectedBytes
+            self.resumeToken = resumeToken
             self.progress = progress
         }
 
@@ -227,7 +262,7 @@ public enum WhisperDownload {
                 lock.lock()
                 if moveError == nil { moveError = Failure.corrupted }
                 lock.unlock()
-                WhisperDownload.resumeStore.take(sourceURL)
+                WhisperDownload.resumeStore.invalidate(sourceURL, token: resumeToken)
                 downloadTask.cancel()
                 return
             }
@@ -269,12 +304,13 @@ public enum WhisperDownload {
                     finish(.failure(CancellationError()))
                     return
                 }
-                // 断在半路的留着断点，按原始下载地址存，避免重定向到 CDN 后重试找不到断点。
-                WhisperDownload.resumeStore.put(error.downloadTaskResumeData, for: sourceURL)
+                // 断在半路的留着断点，按原始下载地址和本次代次存，避免重定向或旧取消回调错乱。
+                WhisperDownload.resumeStore.put(error.downloadTaskResumeData, for: sourceURL, token: resumeToken)
                 finish(.failure(Failure.network(Self.describe(error, host: sourceURL.host))))
             } else if let error {
                 finish(.failure(error))
             } else {
+                WhisperDownload.resumeStore.invalidate(sourceURL, token: resumeToken)
                 finish(.success(()))
             }
         }

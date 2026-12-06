@@ -650,11 +650,16 @@ func 手柄仍在线但输入法默认麦被外部改变时取消且不覆盖外
     defer { urlSession.invalidateAndCancel() }
     let limitedURL = URL(string: "https://cdn-lfs.huggingface.co/oversized-\(UUID().uuidString).bin")!
     let task = urlSession.downloadTask(with: limitedURL)
+    let (_, limitedToken) = WhisperDownload.resumeStore.begin(limitedURL)
     let limited = WhisperDownload.FetchDelegate(sourceURL: limitedURL,
                                                 destination: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
-                                                expectedBytes: 100) { _, _ in }
-    WhisperDownload.resumeStore.put(Data([1, 2, 3]), for: limitedURL)
+                                                expectedBytes: 100,
+                                                resumeToken: limitedToken) { _, _ in }
+    WhisperDownload.resumeStore.put(Data([1, 2, 3]), for: limitedURL, token: limitedToken)
     limited.urlSession(urlSession, downloadTask: task, didWriteData: 101, totalBytesWritten: 101, totalBytesExpectedToWrite: -1)
+    #expect(WhisperDownload.resumeStore.take(limitedURL) == nil)
+    // 超限作废后，同代次晚到的取消回调也不得重新写入断点。
+    WhisperDownload.resumeStore.put(Data([9, 9]), for: limitedURL, token: limitedToken)
     #expect(WhisperDownload.resumeStore.take(limitedURL) == nil)
     #expect(task.state == .canceling || task.state == .completed)
     limited.urlSession(urlSession, task: task, didCompleteWithError: URLError(.cancelled))
@@ -669,4 +674,27 @@ func 手柄仍在线但输入法默认麦被外部改变时取消且不覆盖外
     } catch {
         Issue.record("预期 Failure.corrupted，实际收到：\(error)")
     }
+}
+
+@Test func 模型下载断点按代次隔离旧取消回调不覆盖或抹掉新断点() {
+    let store = WhisperDownload.ResumeStore()
+    let url = URL(string: "https://huggingface.co/voxpalm/test-\(UUID().uuidString).bin")!
+    let (initial, firstToken) = store.begin(url)
+    #expect(initial == nil)
+    // 模拟第一轮取消回调还没落地，用户已立刻开始第二轮下载。
+    let (secondInitial, secondToken) = store.begin(url)
+    #expect(secondInitial == nil && secondToken != firstToken)
+    // 第一轮晚到的续传数据或 nil 不得影响第二轮。
+    store.put(Data([1, 2]), for: url, token: firstToken)
+    #expect(store.take(url) == nil)
+    store.put(Data([3, 4]), for: url, token: secondToken)
+    store.put(nil, for: url, token: firstToken)
+    store.put(nil, for: url, token: secondToken)
+    store.put(Data([5, 6]), for: url, token: firstToken)
+    let (resumed, thirdToken) = store.begin(url)
+    #expect(resumed == Data([3, 4]) && thirdToken != secondToken)
+    // 主动失效后，当前代次晚到的回调也不得写回损坏断点。
+    store.invalidate(url, token: thirdToken)
+    store.put(Data([7, 8]), for: url, token: thirdToken)
+    #expect(store.take(url) == nil)
 }
