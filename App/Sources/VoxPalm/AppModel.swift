@@ -193,9 +193,14 @@ final class AppModel {
             log.info("动作反馈：\(text, privacy: .private)")
         }
         engine.onButtonEvent = { [weak self] event in
+            // 「键盘按键」来源看得到用户打的每个键：没映射的键不记录、不高亮也不写日志
+            guard event.deviceID != SystemKeysControlSource.keyboardDeviceID || self?.config.keyMap.isMapped(event.button) == true else {
+                if event.phase == .up, self?.pressedButtons.contains(event.button) == true {
+                    self?.pressedButtons.remove(event.button)
+                }
+                return
+            }
             self?.highlight(event)
-            // 「键盘按键」来源看得到用户打的每个键：没映射的键不记录也不写日志
-            guard event.deviceID != SystemKeysControlSource.keyboardDeviceID || self?.config.keyMap.isMapped(event.button) == true else { return }
             log.debug("按键 \(event.button.rawValue, privacy: .public) \(event.phase.rawValue, privacy: .public)")
         }
         engine.onInputCancelled = { [weak self] id in

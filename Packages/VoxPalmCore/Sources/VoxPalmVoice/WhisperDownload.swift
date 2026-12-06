@@ -30,7 +30,9 @@ public enum WhisperDownload {
     /// 下载并核对，成功后返回模型文件位置。progress 在后台线程回调，一秒十来次。取消外面的 Task 就停下。
     @discardableResult
     public static func run(_ model: WhisperModel, progress: @escaping @Sendable (Progress) -> Void) async throws -> URL {
-        try await run(model, directory: WhisperModel.directory, fetch: fetch, progress: progress)
+        try await run(model, directory: WhisperModel.directory,
+                      fetch: { try await fetch($0, to: $1, expectedBytes: model.bytes, progress: $2) },
+                      progress: progress)
     }
 
     /// 将网络和目录传入，测试只用临时目录和假下载，不访问网络或用户的模型。
@@ -136,8 +138,13 @@ public enum WhisperDownload {
         request.url?.scheme?.lowercased() == "https" ? request : nil
     }
 
-    private static func fetch(_ url: URL, to destination: URL, progress: @escaping @Sendable (Int64, Int64) -> Void) async throws {
-        let delegate = FetchDelegate(sourceURL: url, destination: destination, progress: progress)
+    static func exceedsLimit(written: Int64, expectedToWrite: Int64, maxBytes: Int64) -> Bool {
+        written > maxBytes || (expectedToWrite > 0 && expectedToWrite > maxBytes)
+    }
+
+    private static func fetch(_ url: URL, to destination: URL, expectedBytes: Int64,
+                              progress: @escaping @Sendable (Int64, Int64) -> Void) async throws {
+        let delegate = FetchDelegate(sourceURL: url, destination: destination, expectedBytes: expectedBytes, progress: progress)
         let configuration = URLSessionConfiguration.ephemeral
         // 连不上的来源（比如在中国大陆连 Hugging Face）20 秒没动静就换下一个
         configuration.timeoutIntervalForRequest = 20
@@ -158,6 +165,7 @@ public enum WhisperDownload {
     final class FetchDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
         let sourceURL: URL
         let destination: URL
+        let expectedBytes: Int64
         let progress: @Sendable (Int64, Int64) -> Void
         private let lock = NSLock()
         private var continuation: CheckedContinuation<Void, Error>?
@@ -166,9 +174,10 @@ public enum WhisperDownload {
         private var moveError: Error?
         private var lastReport = Date.distantPast
 
-        init(sourceURL: URL, destination: URL, progress: @escaping @Sendable (Int64, Int64) -> Void) {
+        init(sourceURL: URL, destination: URL, expectedBytes: Int64 = .max, progress: @escaping @Sendable (Int64, Int64) -> Void) {
             self.sourceURL = sourceURL
             self.destination = destination
+            self.expectedBytes = expectedBytes
             self.progress = progress
         }
 
@@ -214,6 +223,14 @@ public enum WhisperDownload {
 
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
                         totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+            if WhisperDownload.exceedsLimit(written: totalBytesWritten, expectedToWrite: totalBytesExpectedToWrite, maxBytes: expectedBytes) {
+                lock.lock()
+                if moveError == nil { moveError = Failure.corrupted }
+                lock.unlock()
+                WhisperDownload.resumeStore.take(sourceURL)
+                downloadTask.cancel()
+                return
+            }
             // 每收一小块都会回调，界面一秒刷十来次就够了
             let now = Date()
             guard now.timeIntervalSince(lastReport) > 0.1 || totalBytesWritten == totalBytesExpectedToWrite else { return }

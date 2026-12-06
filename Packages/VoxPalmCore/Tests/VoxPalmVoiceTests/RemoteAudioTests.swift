@@ -94,7 +94,6 @@ import VoxPalmEngine
     var settings = VoiceSession.Settings()
     settings.minimumSeconds = 0.01
     settings.transcriber = .whisper
-    settings.keepMicWarm = true
     var dependencies = VoiceSession.Dependencies()
     dependencies.currentTarget = { nil }
     dependencies.makeTranscriber = { _, _ in transcriber }
@@ -110,6 +109,8 @@ import VoxPalmEngine
     let session = VoiceSession(settings: settings, dependencies: dependencies)
     session.debugAudioFile = emptyWav
     session.debugTranscriptFile = nil
+    // 先挂好调试音频再打开预热，确保测试期间绝不触碰真实麦克风或系统授权弹窗。
+    session.settings.keepMicWarm = true
     let id = UUID()
     #expect(session.beginRemoteAudio(id: id, sampleRate: 16_000))
     #expect(prepared == 1)

@@ -623,13 +623,17 @@ func 手柄仍在线但输入法默认麦被外部改变时取消且不覆盖外
     #expect(cancelled && deliveries == 0 && session.state == .idle)
 }
 
-@Test func 模型下载只允许HTTPS重定向且先结束再安装续体不挂死() async throws {
+@Test func 模型下载只允许HTTPS重定向超限即拦截且先结束再安装续体不挂死() async throws {
     let https = URLRequest(url: URL(string: "https://cdn-lfs.huggingface.co/model.bin")!)
     let http = URLRequest(url: URL(string: "http://mirror.example.com/model.bin")!)
     let file = URLRequest(url: URL(string: "file:///tmp/model.bin")!)
     #expect(WhisperDownload.allowedRedirect(https)?.url == https.url)
     #expect(WhisperDownload.allowedRedirect(http) == nil)
     #expect(WhisperDownload.allowedRedirect(file) == nil)
+    #expect(!WhisperDownload.exceedsLimit(written: 100, expectedToWrite: 100, maxBytes: 100))
+    #expect(!WhisperDownload.exceedsLimit(written: 50, expectedToWrite: -1, maxBytes: 100))
+    #expect(WhisperDownload.exceedsLimit(written: 101, expectedToWrite: -1, maxBytes: 100))
+    #expect(WhisperDownload.exceedsLimit(written: 10, expectedToWrite: 101, maxBytes: 100))
 
     let delegate = WhisperDownload.FetchDelegate(sourceURL: https.url!, destination: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)) { _, _ in }
     // 模拟并发取消在续体安装前先触发结束：install 必须立刻兑现错误而不是挂死。
