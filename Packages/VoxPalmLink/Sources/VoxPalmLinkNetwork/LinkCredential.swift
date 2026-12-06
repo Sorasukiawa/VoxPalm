@@ -57,11 +57,13 @@ public struct PairingInvitation: Sendable, CustomStringConvertible, CustomDebugS
         let data = try JSONEncoder().encode(Code(version: 1, expires: expiresAt, credential: credential.encoded()))
         return "VOXPALM1:" + data.base64EncodedString()
     }
+    /// 允许两端墙上时钟存在小幅偏差；权威的五分钟过期仍由 Mac 端单调时钟强制执行。
+    static let clockSkewTolerance: TimeInterval = 60
     public init(code: String, now: Date = .now) throws {
         guard code.utf8.count <= 2048, code.hasPrefix("VOXPALM1:"),
               let data = Data(base64Encoded: String(code.dropFirst(9))),
               let record = try? JSONDecoder().decode(Code.self, from: data), record.version == 1 else { throw SecureLinkError.invalidCode }
-        guard record.expires > now, record.expires.timeIntervalSince(now) <= 300 else { throw SecureLinkError.expired }
+        guard record.expires > now, record.expires.timeIntervalSince(now) <= 300 + Self.clockSkewTolerance else { throw SecureLinkError.expired }
         credential = try LinkCredential.decode(record.credential); expiresAt = record.expires
     }
 }

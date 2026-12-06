@@ -39,6 +39,7 @@ import VoxPalmLinkNetwork
             MobileRemoteView(model: model, voice: voice, quickPeer: quickPeer,
                              reconnecting: reconnectTarget != nil, connectionNotice: connectionNotice,
                              connect: connect, settings: { settingsOpen = true },
+                             requestMicrophone: { voice.requestPermission(onReply: permissionReplied) },
                              keepPickerDuringPrompt: scan?.origin == .picker || discoveringNewMac,
                              scan: { openScanner(.picker) }, showPairingFeedback: $showPairingFeedback)
         }

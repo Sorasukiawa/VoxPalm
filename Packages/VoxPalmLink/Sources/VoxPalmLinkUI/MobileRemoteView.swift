@@ -12,6 +12,7 @@ import VoxPalmLinkNetwork
     let connectionNotice: String?
     let connect: (UUID) -> Void
     let settings: () -> Void
+    let requestMicrophone: () -> Void
     let keepPickerDuringPrompt: Bool
     let scan: () -> Void
     @Binding var showPairingFeedback: Bool
@@ -90,7 +91,7 @@ import VoxPalmLinkNetwork
         if reduceMotion {
             change(); picker.finish(id)
         } else if #available(iOS 17, *) {
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.91), completionCriteria: .removed, change) {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.91), completionCriteria: .logicallyComplete, change) {
                 picker.finish(id)
             }
         } else {
@@ -311,7 +312,7 @@ import VoxPalmLinkNetwork
                                      },
                                      release: voice.release, cancel: { voice.cancel() })
                 } else {
-                    Button { showPairingFeedback = false; showingVoiceResult = true; voice.requestPermission() } label: {
+                    Button { showPairingFeedback = false; showingVoiceResult = true; requestMicrophone() } label: {
                         Circle().fill(Color.clear).contentShape(Circle())
                     }
                     .disabled(!online || voice.requestingPermission).accessibilityLabel(online ? "启用手机麦克风" : title)

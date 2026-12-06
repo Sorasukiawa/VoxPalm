@@ -178,3 +178,19 @@ private final class GateProbe: @unchecked Sendable {
     let up = press.accepts(.up)
     #expect(up)
 }
+
+@Test func 手动配对码按UTF8字节安全截断多字节文本() {
+    let ascii = String(repeating: "A", count: 2100)
+    let clampedASCII = PairingCodeInput.truncateUTF8(ascii, maxBytes: 2048)
+    #expect(clampedASCII.utf8.count == 2048 && clampedASCII.count == 2048)
+
+    let chinese = String(repeating: "测", count: 800) // 2400 UTF-8 字节
+    let clampedChinese = PairingCodeInput.truncateUTF8(chinese, maxBytes: 2048)
+    #expect(clampedChinese.utf8.count == 2046 && clampedChinese.count == 682)
+
+    let fourByte = String(repeating: "𝄞", count: 520) // 每个 4 字节，共 2080 字节
+    let clampedFourByte = PairingCodeInput.truncateUTF8(fourByte, maxBytes: 2048)
+    #expect(clampedFourByte.utf8.count == 2048 && clampedFourByte.count == 512)
+
+    #expect(PairingCodeInput.truncateUTF8("VOXPALM1:abc", maxBytes: 2048) == "VOXPALM1:abc")
+}
