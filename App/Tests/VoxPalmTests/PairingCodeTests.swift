@@ -28,5 +28,12 @@ import VoxPalmLinkNetwork
     #expect(closes == 0)
     NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: hostWindow)
     #expect(closes == 1)
+    // 迁移到新宿主窗口后，旧窗口关闭不再触发，新窗口关闭正常触发。
+    let secondWindow = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+    secondWindow.contentView?.addSubview(observer)
+    NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: hostWindow)
+    #expect(closes == 1)
+    NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: secondWindow)
+    #expect(closes == 2)
     observer.stop()
 }

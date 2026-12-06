@@ -24,7 +24,7 @@ import VoxPalmLinkNetwork
     }
     @State private var scan: ScanRequest?
     @State private var cameraPermissionPending = false
-    @State private var lastPermissionReply: ContinuousClock.Instant?
+    @State private var permissionGrace = PermissionGracePolicy()
     @State private var inactiveCheck: Task<Void, Never>?
     @State private var showPairingFeedback = false
     @StateObject private var voice: MobileVoiceModel
@@ -73,29 +73,35 @@ import VoxPalmLinkNetwork
                 voice.cancel()
                 if phase == .background {
                     stopConnection(); closeScanner(); settingsOpen = false; showPairingFeedback = false
-                    lastPermissionReply = nil
-                } else if !voice.requestingPermission && !cameraPermissionPending && !discoveringNewMac {
-                    if let reply = lastPermissionReply, reply.duration(to: .now) < .seconds(1) {
-                        checkPermissionReturn()
-                    } else { stopConnection() }
+                    permissionGrace.resetForBackground()
+                } else {
+                    switch permissionGrace.handleInactive(promptActive: permissionPromptActive) {
+                    case .none: break
+                    case .scheduleCheck: checkPermissionReturn()
+                    case .disconnect: stopConnection()
+                    }
                 }
             }
         }
         .onDisappear { inactiveCheck?.cancel(); voice.cancel(); model.stop() }
     }
 
+    private var permissionPromptActive: Bool {
+        voice.requestingPermission || cameraPermissionPending || discoveringNewMac
+    }
     private func stopConnection() { model.stop(); feedbackSource = .none }
     private func permissionReplied() {
-        lastPermissionReply = .now
-        if scenePhase == .inactive { checkPermissionReturn() }
+        if permissionGrace.recordReply(isInactive: scenePhase == .inactive) == .scheduleCheck {
+            checkPermissionReturn()
+        }
     }
     private func checkPermissionReturn() {
         // 系统可能先回报授权，再短暂发送 inactive/active。持续失活仍须断开。
         inactiveCheck?.cancel()
         inactiveCheck = Task { @MainActor in
             do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
-            guard scenePhase == .inactive, !cameraPermissionPending, !voice.requestingPermission,
-                  !discoveringNewMac else { return }
+            guard permissionGrace.shouldDisconnectAfterDelay(isInactive: scenePhase == .inactive,
+                                                             promptActive: permissionPromptActive) else { return }
             stopConnection()
         }
     }
@@ -177,3 +183,32 @@ public struct MobilePairingPreview: View {
 }
 #endif
 #endif
+
+/// 系统授权弹窗（麦克风/相机/局域网）与 scenePhase 失活之间的短暂宽限判定。
+/// 抽离为跨平台纯状态机以便在 macOS 单元测试直接覆盖。
+struct PermissionGracePolicy {
+    enum Action: Equatable { case none, scheduleCheck, disconnect }
+    static let replyWindow: Duration = .seconds(1)
+    private(set) var lastReply: ContinuousClock.Instant?
+
+    mutating func recordReply(isInactive: Bool, now: ContinuousClock.Instant = .now) -> Action {
+        lastReply = now
+        return isInactive ? .scheduleCheck : .none
+    }
+
+    mutating func handleInactive(promptActive: Bool, now: ContinuousClock.Instant = .now) -> Action {
+        guard !promptActive else { return .none }
+        if let reply = lastReply, reply.duration(to: now) < Self.replyWindow {
+            return .scheduleCheck
+        }
+        return .disconnect
+    }
+
+    mutating func resetForBackground() {
+        lastReply = nil
+    }
+
+    func shouldDisconnectAfterDelay(isInactive: Bool, promptActive: Bool) -> Bool {
+        isInactive && !promptActive
+    }
+}

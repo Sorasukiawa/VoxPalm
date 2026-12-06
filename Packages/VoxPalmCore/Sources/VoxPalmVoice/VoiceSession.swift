@@ -333,15 +333,16 @@ public final class VoiceSession: VoiceActionHandler {
     @MainActor @discardableResult public func beginRemoteAudio(id: UUID, sampleRate: UInt32) -> Bool {
         guard settings.mode == .builtIn, canStartVoice, [16_000, 48_000].contains(sampleRate) else { return false }
         invalidatePendingWork()
-        resumeWarmAfterRemote = settings.keepMicWarm && !usesExternalInput
-        capture.stop()
         request = VoiceRequest(sendReturn: false)
         target = dependencies.currentTarget()
         lock.lock()
+        let wasWarmActive = settings.keepMicWarm && !usesExternalInput && warmDuration != nil && !warmSuspended
         remoteAudioID = id; remoteSampleRate = Double(sampleRate)
         recording = RecordingBuffer(limits: dependencies.limits); recordingID = generation
         ring.removeAll(); warmSuspended = true; collecting = true
         lock.unlock()
+        resumeWarmAfterRemote = wasWarmActive
+        capture.stop()
         if TranscriberFactory.usesWhisper(settings.transcriber) { dependencies.prepareWhisper(settings.whisper) }
         let token = generation
         state = .listening

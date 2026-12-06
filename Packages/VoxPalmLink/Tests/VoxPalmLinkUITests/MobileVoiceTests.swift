@@ -194,3 +194,33 @@ private final class GateProbe: @unchecked Sendable {
 
     #expect(PairingCodeInput.truncateUTF8("VOXPALM1:abc", maxBytes: 2048) == "VOXPALM1:abc")
 }
+
+@Test @MainActor func 授权回调早于或晚于失活都保留宽限且持续失活仍断开() {
+    let f = Fixture()
+    f.mic.permissionGranted = false
+    f.model.refreshPermission()
+    var policy = PermissionGracePolicy()
+    let t0 = ContinuousClock.now
+
+    // 场景 1：授权回调晚于 .inactive（弹窗期间进入 .inactive，再收到回复）
+    var replyAction: PermissionGracePolicy.Action = .none
+    f.model.requestPermission { replyAction = policy.recordReply(isInactive: true, now: t0) }
+    #expect(f.model.requestingPermission)
+    #expect(policy.handleInactive(promptActive: f.model.requestingPermission, now: t0) == .none)
+    f.mic.permissionGranted = true
+    f.mic.permissions?(true)
+    #expect(!f.model.requestingPermission)
+    #expect(replyAction == .scheduleCheck)
+    // 200ms 后若已回到 .active 则保持连接，若仍停在 .inactive 则断开。
+    #expect(!policy.shouldDisconnectAfterDelay(isInactive: false, promptActive: false))
+    #expect(policy.shouldDisconnectAfterDelay(isInactive: true, promptActive: false))
+
+    // 场景 2：授权回调早于 .inactive（在 1 秒窗口内短时失活）
+    var early = PermissionGracePolicy()
+    #expect(early.recordReply(isInactive: false, now: t0) == .none)
+    #expect(early.handleInactive(promptActive: false, now: t0.advanced(by: .milliseconds(300))) == .scheduleCheck)
+    // 超出 1 秒宽限窗口或进入后台重置后，再次失活必须立刻断开。
+    #expect(early.handleInactive(promptActive: false, now: t0.advanced(by: .milliseconds(1100))) == .disconnect)
+    early.resetForBackground()
+    #expect(early.handleInactive(promptActive: false, now: t0.advanced(by: .milliseconds(100))) == .disconnect)
+}

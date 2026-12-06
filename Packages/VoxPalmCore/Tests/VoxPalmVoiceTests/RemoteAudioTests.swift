@@ -89,7 +89,7 @@ import VoxPalmEngine
 }
 
 @Test(.timeLimit(.minutes(1))) @MainActor func 手机录音开始时预热Whisper并在结束后恢复预录状态() async throws {
-    var prepared = 0
+    var prepared = 0, inputReads = 0
     let transcriber = RemoteTranscriber()
     var settings = VoiceSession.Settings()
     settings.minimumSeconds = 0.01
@@ -100,7 +100,7 @@ import VoxPalmEngine
     dependencies.prepareWhisper = { _ in prepared += 1 }
     dependencies.makePreview = { _, _, _ in nil }
     dependencies.prepareDelivery = { _ in }
-    dependencies.inputDevices = { [] }
+    dependencies.inputDevices = { inputReads += 1; return [] }
     dependencies.insertText = { _, _, _ in (.inserted(appName: "假窗口"), nil) }
     let emptyWav = FileManager.default.temporaryDirectory.appendingPathComponent("voxpalm-empty-\(UUID().uuidString).wav")
     defer { try? FileManager.default.removeItem(at: emptyWav) }
@@ -128,4 +128,53 @@ import VoxPalmEngine
     try await eventually { session.state == .idle }
     #expect(transcriber.samples.count == 1600)
     #expect(prepared == 2)
+    #expect(inputReads == 0)
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func 本机预热因到限停用后手机语音取消不恢复预录() async throws {
+    var inputReads = 0
+    let transcriber = RemoteTranscriber()
+    var settings = VoiceSession.Settings()
+    settings.minimumSeconds = 0.01
+    var dependencies = VoiceSession.Dependencies()
+    dependencies.limits.recordingBuffers = 1
+    dependencies.currentTarget = { nil }
+    dependencies.makeTranscriber = { _, _ in transcriber }
+    dependencies.makePreview = { _, _, _ in nil }
+    dependencies.prepareDelivery = { _ in }
+    dependencies.inputDevices = { inputReads += 1; return [] }
+    dependencies.insertText = { _, _, _ in (.inserted(appName: "假窗口"), nil) }
+    let emptyWav = FileManager.default.temporaryDirectory.appendingPathComponent("voxpalm-limit-\(UUID().uuidString).wav")
+    defer { try? FileManager.default.removeItem(at: emptyWav) }
+    let format = try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false))
+    _ = try AVAudioFile(forWriting: emptyWav, settings: format.settings)
+    let session = VoiceSession(settings: settings, dependencies: dependencies)
+    session.debugAudioFile = emptyWav
+    session.debugTranscriptFile = nil
+    session.settings.keepMicWarm = true
+
+    let chunk = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 800))
+    chunk.frameLength = 800
+    for index in 0..<800 { chunk.floatChannelData![0][index] = 0.2 }
+
+    // 本机录音触发缓冲上限后，预热应保持停用。
+    session.voiceBegin(VoiceRequest())
+    session.received(chunk)
+    session.received(chunk)
+    try await eventually { session.state == .idle }
+    transcriber.samples.removeAll()
+
+    // 随后手机语音开始并取消，不应清除到限导致的预热停用状态。
+    let remoteID = UUID()
+    #expect(session.beginRemoteAudio(id: remoteID, sampleRate: 16_000))
+    session.cancelRemoteAudio(id: remoteID)
+    #expect(session.state == .idle)
+
+    session.received(chunk)
+    session.voiceArm(VoiceRequest())
+    session.voiceBegin(VoiceRequest())
+    session.voiceEnd()
+    try await eventually { session.state == .idle }
+    #expect(transcriber.samples.isEmpty)
+    #expect(inputReads == 0)
 }
