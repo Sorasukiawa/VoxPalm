@@ -36,6 +36,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         popover.delegate = self
         tip.behavior = .transient
         tip.animates = true
+        tip.delegate = self
         refresh()
         observe()
     }
@@ -110,6 +111,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     func popoverWillClose(_ notification: Notification) {
+        guard notification.object as? NSPopover === popover else { return }
         panelLog.info("面板收起：鼠标\(NSEvent.pressedMouseButtons & 1 != 0 ? "按着" : "松着", privacy: .public) \(Self.describe(NSEvent.mouseLocation), privacy: .public)，原因 \(String(describing: notification.userInfo?[NSPopover.closeReasonUserInfoKey] ?? "-"), privacy: .public)")
         closing = true
         if NSEvent.pressedMouseButtons & 1 != 0, let frame = iconFrameOnScreen, frame.contains(NSEvent.mouseLocation) {
@@ -118,6 +120,11 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        if notification.object as? NSPopover === tip {
+            tip.contentViewController = nil
+            return
+        }
+        guard notification.object as? NSPopover === popover else { return }
         panelLog.info("面板收完\(self.reopenAfterClose ? "，马上再打开" : "", privacy: .public)")
         closing = false
         model.panelVisible = false

@@ -6,7 +6,7 @@ cd "$ROOT"
 unset VOXPALM_PRIVATE_DIR
 JOBS="${SWIFT_JOBS:-2}"
 # bash -n 一次只查一个文件，后面的会被当成参数。
-for script in scripts/build-app.sh scripts/lib/local-paths.sh scripts/tests/build-app.sh scripts/check.sh; do
+for script in scripts/build-app.sh scripts/lib/local-paths.sh scripts/tests/build-app.sh scripts/tests/mobile-connection.sh scripts/check.sh; do
   bash -n "$script"
 done
 plutil -lint App/Info.plist App/VoxPalm.entitlements Mobile/Info.plist Mobile/VoxPalmMobile.xcodeproj/project.pbxproj

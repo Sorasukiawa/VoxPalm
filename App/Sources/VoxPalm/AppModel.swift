@@ -34,12 +34,8 @@ final class AppModel {
     /// 需要提醒检查独立麦克风设置的输入法；能否跟随系统取决于输入法里的实际选择。
     private(set) var inputMethodIgnoringMic: String?
     private(set) var voiceState: VoiceSession.State = .idle
-    private(set) var lastButton: String?
-    private(set) var lastGesture: String?
     private(set) var lastTranscript: String?
-    private(set) var message: String?
     private(set) var permissions: [Permission: Bool] = [:]
-    private(set) var isLearning = false
     /// 正在被按住的键（示意图上高亮），一次性触发的键亮一下就灭
     private(set) var pressedButtons: Set<ButtonID> = []
     /// 正在学键的示意图位置（spot id；通用外形加新键、或者图上没有的键时是 "+"）
@@ -193,14 +189,12 @@ final class AppModel {
         for source in engine.sources {
             source.onDevicesChanged = { [weak self] in self?.refreshDevices() }
         }
-        engine.onMessage = { [weak self] text in
-            self?.message = text
+        engine.onMessage = { text in
             log.info("动作反馈：\(text, privacy: .private)")
         }
         engine.onButtonEvent = { [weak self] event in
             self?.highlight(event)
-            self?.lastButton = "\(event.label) \(event.phase == .down ? "按下" : event.phase == .up ? "松开" : "触发")"
-            // 「键盘按键」来源看得到用户打的每个键：没映射的键不写日志
+            // 「键盘按键」来源看得到用户打的每个键：没映射的键不记录也不写日志
             guard event.deviceID != SystemKeysControlSource.keyboardDeviceID || self?.config.keyMap.isMapped(event.button) == true else { return }
             log.debug("按键 \(event.button.rawValue, privacy: .public) \(event.phase.rawValue, privacy: .public)")
         }
@@ -217,7 +211,6 @@ final class AppModel {
             case .pressBegan, .pressEnded: nil
             }
             guard let name, action != nil || event.deviceID != SystemKeysControlSource.keyboardDeviceID else { return }
-            self?.lastGesture = "\(event.label) \(name)" + (action.map { " → \($0.title)" } ?? "（没有映射）")
             // 动作标题可能含有用户配置的文字片段，只在界面展示。
             log.info("手势 \(event.button.rawValue, privacy: .public) \(name, privacy: .public)，有映射：\(action != nil)")
             self?.flashKey(event, gesture: gesture, action: action)
@@ -262,8 +255,7 @@ final class AppModel {
             guard let self, self.voiceState == .listening || self.voiceState == .transcribing else { return }
             self.liveTranscript = text
         }
-        voice.onMessage = { [weak self] text in
-            self?.message = text
+        voice.onMessage = { text in
             log.info("语音反馈：\(text, privacy: .private)")
         }
         voice.onTranscript = { [weak self] text in
@@ -494,10 +486,7 @@ final class AppModel {
     /// 学示意图上某个位置对应的键；spotID 传 "+" 表示给通用外形加一个新键。
     func startLearning(spot spotID: String, purpose: String? = nil, completion: ((ButtonEvent) -> Void)? = nil) {
         guard !firmwareUpdates.isInstalling else { return }
-        guard let device = activeDevice else {
-            message = "先选一个控制设备"
-            return
-        }
+        guard let device = activeDevice else { return }
         learningSpot = spotID
         learnPurpose = purpose
         engine.learnHandler = { [weak self] event in
@@ -518,7 +507,6 @@ final class AppModel {
                 }
                 config.deviceLayouts[device.id] = layout
             }
-            self.message = "学到了：\(event.label)"
         }
     }
 
