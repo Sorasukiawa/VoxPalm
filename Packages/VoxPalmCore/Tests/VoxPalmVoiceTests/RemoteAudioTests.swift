@@ -178,3 +178,28 @@ import VoxPalmEngine
     #expect(transcriber.samples.isEmpty)
     #expect(inputReads == 0)
 }
+
+@Test(.timeLimit(.minutes(1))) @MainActor func 本机预热开麦失败后手机语音结束不再尝试开麦() {
+    var inputReads = 0
+    var settings = VoiceSession.Settings()
+    settings.micUID = "AppleUSBAudioEngine:Sony Interactive Entertainment:DualSense Edge Wireless Controller:missing-test-port:2"
+    settings.keepMicWarm = true
+    var dependencies = VoiceSession.Dependencies()
+    dependencies.currentTarget = { nil }
+    dependencies.makeTranscriber = { _, _ in RemoteTranscriber() }
+    dependencies.makePreview = { _, _, _ in nil }
+    dependencies.prepareDelivery = { _ in }
+    dependencies.inputDevices = { inputReads += 1; return [] }
+    dependencies.insertText = { _, _, _ in (.inserted(appName: "假窗口"), nil) }
+    // 选定的手柄麦未连接时，初始化预热在权限检查前即因缺麦失败，不应留下待恢复预热状态。
+    let session = VoiceSession(settings: settings, dependencies: dependencies)
+    session.debugAudioFile = nil
+    #expect(inputReads == 1)
+
+    let remoteID = UUID()
+    #expect(session.beginRemoteAudio(id: remoteID, sampleRate: 16_000))
+    session.cancelRemoteAudio(id: remoteID)
+    #expect(session.state == .idle)
+    // 手机语音结束后不得再次触发本机开麦路径。
+    #expect(inputReads == 1)
+}

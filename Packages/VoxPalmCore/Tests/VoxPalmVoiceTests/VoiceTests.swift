@@ -644,4 +644,29 @@ func 手柄仍在线但输入法默认麦被外部改变时取消且不覆盖外
             #expect(!shouldResume)
         }
     }
+
+    // 实际驱动下载回调超限路径：必须取消任务、清空断点并回报 Failure.corrupted（而非普通取消）。
+    let urlSession = URLSession(configuration: .ephemeral)
+    defer { urlSession.invalidateAndCancel() }
+    let limitedURL = URL(string: "https://cdn-lfs.huggingface.co/oversized-\(UUID().uuidString).bin")!
+    let task = urlSession.downloadTask(with: limitedURL)
+    let limited = WhisperDownload.FetchDelegate(sourceURL: limitedURL,
+                                                destination: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+                                                expectedBytes: 100) { _, _ in }
+    WhisperDownload.resumeStore.put(Data([1, 2, 3]), for: limitedURL)
+    limited.urlSession(urlSession, downloadTask: task, didWriteData: 101, totalBytesWritten: 101, totalBytesExpectedToWrite: -1)
+    #expect(WhisperDownload.resumeStore.take(limitedURL) == nil)
+    #expect(task.state == .canceling || task.state == .completed)
+    limited.urlSession(urlSession, task: task, didCompleteWithError: URLError(.cancelled))
+    do {
+        try await withCheckedThrowingContinuation { continuation in
+            let shouldResume = limited.install(continuation)
+            #expect(!shouldResume)
+        }
+        Issue.record("下载超限时必须以 Failure.corrupted 结束")
+    } catch WhisperDownload.Failure.corrupted {
+        // 预期结果
+    } catch {
+        Issue.record("预期 Failure.corrupted，实际收到：\(error)")
+    }
 }

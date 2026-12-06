@@ -877,6 +877,7 @@ public final class VoiceSession: VoiceActionHandler {
         if settings.keepMicWarm, settings.mode == .builtIn, !usesExternalInput {
             if !startCaptureIfNeeded() {
                 lock.lock()
+                warmDuration = nil
                 ring.removeAll()
                 lock.unlock()
             }

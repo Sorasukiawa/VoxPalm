@@ -91,7 +91,7 @@ import VoxPalmLinkNetwork
     }
     private func stopConnection() { model.stop(); feedbackSource = .none }
     private func permissionReplied() {
-        if permissionGrace.recordReply(isInactive: scenePhase == .inactive) == .scheduleCheck {
+        if permissionGrace.recordReply(isInactive: scenePhase == .inactive, isBackground: scenePhase == .background) == .scheduleCheck {
             checkPermissionReturn()
         }
     }
@@ -191,7 +191,8 @@ struct PermissionGracePolicy {
     static let replyWindow: Duration = .seconds(1)
     private(set) var lastReply: ContinuousClock.Instant?
 
-    mutating func recordReply(isInactive: Bool, now: ContinuousClock.Instant = .now) -> Action {
+    mutating func recordReply(isInactive: Bool, isBackground: Bool = false, now: ContinuousClock.Instant = .now) -> Action {
+        guard !isBackground else { return .none }
         lastReply = now
         return isInactive ? .scheduleCheck : .none
     }

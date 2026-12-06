@@ -132,10 +132,11 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         if notification.object as? NSPopover === tip {
             tipClosing = false
             tip.contentViewController = nil
-            if let next = pendingTip {
-                pendingTip = nil
+            if pendingTip != nil {
                 DispatchQueue.main.async { [weak self] in
-                    self?.showTip(next.text, title: next.title, seconds: next.seconds)
+                    guard let self, !self.tipClosing, !self.popover.isShown, let next = self.pendingTip else { return }
+                    self.pendingTip = nil
+                    self.showTip(next.text, title: next.title, seconds: next.seconds)
                 }
             }
             return

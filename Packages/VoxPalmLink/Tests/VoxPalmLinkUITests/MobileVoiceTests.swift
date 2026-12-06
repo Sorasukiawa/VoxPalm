@@ -222,5 +222,7 @@ private final class GateProbe: @unchecked Sendable {
     // 超出 1 秒宽限窗口或进入后台重置后，再次失活必须立刻断开。
     #expect(early.handleInactive(promptActive: false, now: t0.advanced(by: .milliseconds(1100))) == .disconnect)
     early.resetForBackground()
+    // 后台迟到的授权回调不得重新写入已重置的宽限时间戳。
+    #expect(early.recordReply(isInactive: false, isBackground: true, now: t0.advanced(by: .milliseconds(50))) == .none)
     #expect(early.handleInactive(promptActive: false, now: t0.advanced(by: .milliseconds(100))) == .disconnect)
 }
