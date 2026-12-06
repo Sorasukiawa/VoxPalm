@@ -674,6 +674,22 @@ func 手柄仍在线但输入法默认麦被外部改变时取消且不覆盖外
     } catch {
         Issue.record("预期 Failure.corrupted，实际收到：\(error)")
     }
+
+    // 校验 didFinishDownloadingTo 移动失败走 recordedMoveError 分支时，同样按代次作废断点。
+    let moveURL = URL(string: "https://cdn-lfs.huggingface.co/movefail-\(UUID().uuidString).bin")!
+    let moveTask = urlSession.downloadTask(with: moveURL)
+    let (_, moveToken) = WhisperDownload.resumeStore.begin(moveURL)
+    WhisperDownload.resumeStore.put(Data([4, 5]), for: moveURL, token: moveToken)
+    let moveDelegate = WhisperDownload.FetchDelegate(sourceURL: moveURL,
+                                                     destination: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+                                                     expectedBytes: 100,
+                                                     resumeToken: moveToken) { _, _ in }
+    moveDelegate.urlSession(urlSession, downloadTask: moveTask,
+                            didFinishDownloadingTo: FileManager.default.temporaryDirectory.appendingPathComponent("missing-\(UUID().uuidString)"))
+    moveDelegate.urlSession(urlSession, task: moveTask, didCompleteWithError: nil)
+    #expect(WhisperDownload.resumeStore.take(moveURL) == nil)
+    WhisperDownload.resumeStore.put(Data([6, 7]), for: moveURL, token: moveToken)
+    #expect(WhisperDownload.resumeStore.take(moveURL) == nil)
 }
 
 @Test func 模型下载断点按代次隔离旧取消回调不覆盖或抹掉新断点() {
@@ -726,10 +742,11 @@ func 手柄仍在线但输入法默认麦被外部改变时取消且不覆盖外
     let state = State()
     await #expect(throws: WhisperDownload.Failure.self) {
         try await WhisperDownload.run(model, directory: directory, fetch: { url, partial, _ in
-            guard url == source else { throw WhisperDownload.Failure.network("跳过备源") }
+            guard url == source else { throw WhisperDownload.Failure.corrupted }
             let (_, tokenA) = WhisperDownload.resumeStore.begin(url)
             state.recordA(tokenA)
-            try Data("坏内容".utf8).write(to: partial)
+            // 写入与预期字节数相同的 3 字节错误内容，确保真实走到 SHA-256 校验失败路径。
+            try Data("abd".utf8).write(to: partial)
             // 模拟 FetchDelegate 下载收尾时按 A 的代次作废自身断点。
             WhisperDownload.resumeStore.invalidate(url, token: tokenA)
         }, progress: { progress in
