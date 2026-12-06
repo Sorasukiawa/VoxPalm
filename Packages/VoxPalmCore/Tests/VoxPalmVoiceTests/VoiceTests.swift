@@ -698,3 +698,52 @@ func 手柄仍在线但输入法默认麦被外部改变时取消且不覆盖外
     store.put(Data([7, 8]), for: url, token: thirdToken)
     #expect(store.take(url) == nil)
 }
+
+@Test func 旧下载校验失败不作废并发新下载的断点() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("voxpalm-resume-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = WhisperModel(id: "resume-\(UUID().uuidString)", title: "测试", summary: "", bytes: 3,
+                             sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    let source = try #require(model.sources.first)
+    final class State: @unchecked Sendable {
+        private let lock = NSLock()
+        private var tokenA: UInt64 = 0
+        private var tokenB: UInt64 = 0
+        private var startedB = false
+
+        func recordA(_ token: UInt64) { lock.withLock { tokenA = token } }
+        func beginBOnce() -> Bool {
+            lock.withLock {
+                guard !startedB else { return false }
+                startedB = true
+                return true
+            }
+        }
+        func recordB(_ token: UInt64) { lock.withLock { tokenB = token } }
+        func tokens() -> (UInt64, UInt64) { lock.withLock { (tokenA, tokenB) } }
+    }
+    let state = State()
+    await #expect(throws: WhisperDownload.Failure.self) {
+        try await WhisperDownload.run(model, directory: directory, fetch: { url, partial, _ in
+            guard url == source else { throw WhisperDownload.Failure.network("跳过备源") }
+            let (_, tokenA) = WhisperDownload.resumeStore.begin(url)
+            state.recordA(tokenA)
+            try Data("坏内容".utf8).write(to: partial)
+            // 模拟 FetchDelegate 下载收尾时按 A 的代次作废自身断点。
+            WhisperDownload.resumeStore.invalidate(url, token: tokenA)
+        }, progress: { progress in
+            guard progress == .verifying, state.beginBOnce() else { return }
+            // 在 A 校验 SHA-256 期间，并发下载 B 开始并保存了合法断点。
+            let (_, tokenB) = WhisperDownload.resumeStore.begin(source)
+            state.recordB(tokenB)
+            WhisperDownload.resumeStore.put(Data("B断点1".utf8), for: source, token: tokenB)
+        })
+    }
+    let (tokenA, tokenB) = state.tokens()
+    // A 校验失败后，B 的已有断点必须完整保留，且 B 仍能用自己的代次继续写入新断点。
+    #expect(WhisperDownload.resumeStore.take(source) == Data("B断点1".utf8))
+    WhisperDownload.resumeStore.put(Data("B断点2".utf8), for: source, token: tokenB)
+    WhisperDownload.resumeStore.put(Data("A迟到断点".utf8), for: source, token: tokenA)
+    #expect(WhisperDownload.resumeStore.take(source) == Data("B断点2".utf8))
+}

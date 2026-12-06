@@ -62,8 +62,7 @@ public enum WhisperDownload {
                 try Task.checkCancellation()
                 progress(.verifying)
                 guard try matches(partial, model) else {
-                    // 下坏的文件不留断点，推进代次并丢弃旧续传数据，换个来源从头下
-                    resumeStore.invalidate(source)
+                    // 下载完整结束时 fetch 已按本轮代次作废自身断点；此处不再无代次清理，避免影响并发新下载。
                     throw Failure.corrupted
                 }
                 try Task.checkCancellation()
@@ -139,15 +138,7 @@ public enum WhisperDownload {
             data[url] = value
         }
 
-        /// 校验失败时作废当前断点并推进代次，阻止旧取消回调事后写回损坏断点。
-        func invalidate(_ url: URL) {
-            lock.lock()
-            defer { lock.unlock() }
-            generations[url] = (generations[url] ?? 0) &+ 1
-            data.removeValue(forKey: url)
-        }
-
-        /// 仅当仍为同一轮下载时作废断点（如传输超限或下载完成后清理旧取消回调）。
+        /// 仅当仍为同一轮下载时作废断点（如传输超限、错误或下载完成后清理旧取消回调）。
         func invalidate(_ url: URL, token: UInt64) {
             lock.lock()
             defer { lock.unlock() }
@@ -296,6 +287,7 @@ public enum WhisperDownload {
             let recordedMoveError = moveError
             lock.unlock()
             if let recordedMoveError {
+                WhisperDownload.resumeStore.invalidate(sourceURL, token: resumeToken)
                 finish(.failure(recordedMoveError))
                 return
             }
